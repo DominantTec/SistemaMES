@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api.domains.nucleo.db import get_db
+from api.domains.nucleo.db import SessaoDB
 from api.domains.pessoas import service as svc
 from api.modules.permissions import exige_permissao
 
@@ -49,50 +49,50 @@ class EscalarIn(BaseModel):
 
 
 @router.get("/colaboradores", dependencies=_ver)
-def colaboradores(s: Session = Depends(get_db)):
+def colaboradores(s: Session = SessaoDB):
     return [{"id": c.id, "nome": c.nome, "matricula": c.matricula, "cargo": c.cargo, "ativo": c.ativo} for c in s.scalars(select(svc.Colaborador).order_by(svc.Colaborador.nome))]
 
 
 @router.post("/colaboradores", status_code=201)
-def criar_colaborador(body: ColaboradorIn, s: Session = Depends(get_db), u=_ger):
+def criar_colaborador(body: ColaboradorIn, s: Session = SessaoDB, u=_ger):
     c = svc.criar_colaborador(s, body.nome, body.matricula, body.cargo)
     return {"id": c.id, "nome": c.nome}
 
 
 @router.post("/habilidades", status_code=201)
-def criar_habilidade(body: HabilidadeIn, s: Session = Depends(get_db), u=_ger):
+def criar_habilidade(body: HabilidadeIn, s: Session = SessaoDB, u=_ger):
     h = svc.criar_habilidade(s, body.nome, body.descricao)
     return {"id": h.id, "nome": h.nome}
 
 
 @router.get("/matriz", dependencies=_ver)
-def matriz(s: Session = Depends(get_db)):
+def matriz(s: Session = SessaoDB):
     return svc.matriz(s)
 
 
 @router.post("/atribuir")
-def atribuir(body: AtribuirIn, s: Session = Depends(get_db), u=_ger):
+def atribuir(body: AtribuirIn, s: Session = SessaoDB, u=_ger):
     svc.atribuir(s, **body.model_dump())
     return {"ok": True}
 
 
 @router.post("/requisitos")
-def exigir(body: ExigirIn, s: Session = Depends(get_db), u=_ger):
+def exigir(body: ExigirIn, s: Session = SessaoDB, u=_ger):
     svc.exigir(s, **body.model_dump())
     return {"ok": True}
 
 
 @router.get("/certificacoes", dependencies=_ver)
-def certificacoes(dias: int = Query(60, ge=1, le=365), s: Session = Depends(get_db)):
+def certificacoes(dias: int = Query(60, ge=1, le=365), s: Session = SessaoDB):
     return svc.certificacoes_a_vencer(s, dias)
 
 
 @router.post("/escala", status_code=201)
-def escalar(body: EscalarIn, s: Session = Depends(get_db), u=_ger):
+def escalar(body: EscalarIn, s: Session = SessaoDB, u=_ger):
     svc.escalar(s, body.colaborador_id, body.centro_id, body.data, body.turno)
     return {"ok": True}
 
 
 @router.get("/cobertura", dependencies=_ver)
-def cobertura(data: date, turno: str = "dia", s: Session = Depends(get_db)):
+def cobertura(data: date, turno: str = "dia", s: Session = SessaoDB):
     return svc.cobertura(s, data, turno)

@@ -6,7 +6,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional, Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from api.domains.cadastros.models import Item
@@ -39,12 +39,29 @@ def deposito_padrao(s: Session) -> Deposito:
     return d
 
 
+_CHAVE_ITEM = 7_300_000_000_000            # espaço de chaves dos advisory locks de estoque (por item)
+
+
+def _travar_um(s: Session, item_id: int) -> None:
+    s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _CHAVE_ITEM + int(item_id)})
+
+
 def _item_travado(s: Session, item_id: int) -> Item:
-    """Trava a linha do item: serializa movimentos concorrentes do MESMO item (evita saldo negativo por corrida)."""
-    it = s.scalar(select(Item).where(Item.id == item_id).with_for_update())
+    """Trava o ESTOQUE do item até o fim da transação (advisory lock): serializa movimentos/reservas concorrentes do MESMO item
+    (evita saldo negativo e reserva em dobro por corrida). Advisory e não `FOR UPDATE` na linha do item: linha travada também
+    bloqueia FKs (KEY SHARE) e produzia deadlock entre OPs que compartilham matéria-prima."""
+    _travar_um(s, item_id)
+    it = s.get(Item, item_id)
     if it is None:
         raise NaoEncontrado(f"Item {item_id} não encontrado")
     return it
+
+
+def travar_itens(s: Session, item_ids) -> None:
+    """Trava o estoque de VÁRIOS itens sempre em ordem de id: quem mexe em muitos itens (backflush, expedição, reservas, recebimento)
+    não entra em deadlock com outra transação que mexe nos mesmos itens, e o "disponível" lido depois é o verdadeiro."""
+    for i in sorted(set(item_ids)):
+        _travar_um(s, i)
 
 
 def saldo(s: Session, item_id: int, deposito_id: Optional[int] = None, lote_id: Optional[int] = None) -> Decimal:

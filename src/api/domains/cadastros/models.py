@@ -96,6 +96,9 @@ class CentroTrabalho(Base):
     eficiencia_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal(85))
     custo_hora: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal(0))
     ativo: Mapped[bool] = mapped_column(Boolean, default=True)
+    # resultado da máquina: em que grandeza ela mede (peça, m, kg, m²…) e quanto vale cada pulso do contador nessa grandeza
+    unidade_saida: Mapped[str] = mapped_column(ForeignKey("erp.unidade_medida.codigo"), default="UN")
+    fator_contador: Mapped[Decimal] = mapped_column(Numeric(24, 10), default=Decimal(1))
 
 
 class Roteiro(Base):
@@ -119,4 +122,5 @@ class RoteiroOperacao(Base):
     descricao: Mapped[str] = mapped_column(Text, default="")
     setup_min: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal(0))
     ciclo_seg: Mapped[Decimal] = mapped_column(Numeric(12, 4), default=Decimal(0))
+    fator_item: Mapped[Decimal] = mapped_column(Numeric(24, 10), default=Decimal(1))   # unidades do ITEM por 1 unidade de saída da máquina
     roteiro: Mapped[Roteiro] = relationship(back_populates="operacoes")

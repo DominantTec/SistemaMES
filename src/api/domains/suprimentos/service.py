@@ -24,8 +24,12 @@ def _numero(s: Session) -> str:
     return f"PC-{n:06d}"
 
 
-def obter(s: Session, pedido_id: int) -> PedidoCompra:
-    p = s.scalar(select(PedidoCompra).options(selectinload(PedidoCompra.itens)).where(PedidoCompra.id == pedido_id))
+def obter(s: Session, pedido_id: int, *, travar: bool = False) -> PedidoCompra:
+    """`travar=True` (FOR UPDATE): recebimentos/envios simultâneos do mesmo pedido são serializados (o 2º relê o estado novo)."""
+    stmt = select(PedidoCompra).options(selectinload(PedidoCompra.itens)).where(PedidoCompra.id == pedido_id)
+    if travar:
+        stmt = stmt.with_for_update()
+    p = s.scalar(stmt)
     if p is None:
         raise NaoEncontrado(f"Pedido de compra {pedido_id} não encontrado")
     return p
@@ -76,7 +80,7 @@ def criar(s: Session, *, fornecedor_id: int, itens: list[dict], previsao_entrega
 
 def atualizar(s: Session, pedido_id: int, *, itens: Optional[list[dict]] = None, previsao_entrega: Optional[date] = None,
               observacoes: Optional[str] = None) -> PedidoCompra:
-    p = obter(s, pedido_id)
+    p = obter(s, pedido_id, travar=True)
     if p.status != "rascunho":
         raise Conflito(f"Só pedidos em rascunho podem ser editados (este está '{p.status}')")
     if previsao_entrega is not None:
@@ -93,7 +97,7 @@ def atualizar(s: Session, pedido_id: int, *, itens: Optional[list[dict]] = None,
 
 
 def enviar(s: Session, pedido_id: int) -> PedidoCompra:
-    p = obter(s, pedido_id)
+    p = obter(s, pedido_id, travar=True)
     if p.status != "rascunho":
         raise Conflito(f"Só rascunho pode ser enviado (este está '{p.status}')")
     if any(i.preco_unitario <= 0 for i in p.itens):
@@ -108,7 +112,7 @@ def enviar(s: Session, pedido_id: int) -> PedidoCompra:
 
 
 def cancelar(s: Session, pedido_id: int) -> PedidoCompra:
-    p = obter(s, pedido_id)
+    p = obter(s, pedido_id, travar=True)
     if p.status in ("recebido", "cancelado"):
         raise Conflito(f"Pedido '{p.status}' não pode ser cancelado")
     if any(i.quantidade_recebida > 0 for i in p.itens):
@@ -121,12 +125,13 @@ def cancelar(s: Session, pedido_id: int) -> PedidoCompra:
 def receber(s: Session, pedido_id: int, linhas: list[dict], *, nota_fiscal: Optional[str] = None, usuario: Optional[str] = None,
             observacao: Optional[str] = None, tolerancia_pct: Decimal = D(0)) -> Recebimento:
     """`linhas`: [{linha, quantidade, lote_codigo?, validade?, deposito_id?}]. Não aceita mais que o pendente (+ tolerância)."""
-    p = obter(s, pedido_id)
+    p = obter(s, pedido_id, travar=True)
     if p.status not in ("enviado", "parcial"):
         raise Conflito(f"Pedido '{p.status}' não aceita recebimento (envie-o antes)")
     if not linhas:
         raise RegraViolada("Recebimento sem linhas")
     por_linha = {i.linha: i for i in p.itens}
+    estoque.travar_itens(s, [i.item_id for i in p.itens])      # ordem única de lock: dois recebimentos com itens em comum não travam um ao outro
     rec = Recebimento(pedido_id=p.id, nota_fiscal=nota_fiscal, usuario=usuario, observacao=observacao)
     s.add(rec)
     s.flush()

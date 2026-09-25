@@ -65,12 +65,13 @@ function AbaEstrutura({ item, pode, itens }) {
 }
 
 function EditorRoteiro({ item, centros, onFeito }) {
-  const [ops, setOps] = useState([{ sequencia: 10, centro_trabalho_id: "", descricao: "", setup_min: 0, ciclo_seg: 0 }]);
+  const [ops, setOps] = useState([{ sequencia: 10, centro_trabalho_id: "", descricao: "", setup_min: 0, ciclo_seg: 0, fator_item: 1 }]);
   const { rodar, ocupado } = useAcao();
+  const uSaida = (id) => (centros || []).find((c) => c.id === Number(id))?.unidade_saida;
   const upd = (i, k, v) => setOps(ops.map((o, j) => (j === i ? { ...o, [k]: v } : o)));
   const valido = ops.every((o) => o.centro_trabalho_id && o.sequencia > 0);
   async function salvar() {
-    const corpo = { operacoes: ops.map((o) => ({ sequencia: Number(o.sequencia), centro_trabalho_id: Number(o.centro_trabalho_id), descricao: o.descricao, setup_min: Number(o.setup_min || 0), ciclo_seg: Number(o.ciclo_seg || 0) })) };
+    const corpo = { operacoes: ops.map((o) => ({ sequencia: Number(o.sequencia), centro_trabalho_id: Number(o.centro_trabalho_id), descricao: o.descricao, setup_min: Number(o.setup_min || 0), ciclo_seg: Number(o.ciclo_seg || 0), fator_item: Number(o.fator_item) > 0 ? Number(o.fator_item) : 1 })) };
     if (await rodar(() => api(`/api/cadastros/itens/${item.id}/roteiro`, { method: "POST", body: corpo }), "Nova revisão do roteiro criada (rascunho)")) onFeito();
   }
   return (
@@ -79,7 +80,7 @@ function EditorRoteiro({ item, centros, onFeito }) {
       {!centros?.length && <div className="warnbox">Cadastre ao menos um centro de trabalho (aba “Centros de trabalho”).</div>}
       <div className="lines">
         {ops.map((o, i) => (
-          <div key={i} className="line-item" style={{ gridTemplateColumns: "80px 1fr 1fr 110px 130px auto" }}>
+          <div key={i} className="line-item" style={{ gridTemplateColumns: "80px 1fr 1fr 110px 130px 190px auto" }}>
             <Field rotulo={i === 0 ? "Seq." : ""}><input type="number" min="1" value={o.sequencia} onChange={(e) => upd(i, "sequencia", e.target.value)} /></Field>
             <Field rotulo={i === 0 ? "Centro de trabalho" : ""}>
               <select value={o.centro_trabalho_id} onChange={(e) => upd(i, "centro_trabalho_id", e.target.value)}><option value="">— escolha —</option>{(centros || []).map((c) => <option key={c.id} value={c.id}>{c.codigo} — {c.nome}</option>)}</select>
@@ -87,12 +88,15 @@ function EditorRoteiro({ item, centros, onFeito }) {
             <Field rotulo={i === 0 ? "Descrição" : ""}><input value={o.descricao} onChange={(e) => upd(i, "descricao", e.target.value)} /></Field>
             <Field rotulo={i === 0 ? "Setup (min)" : ""}><input type="number" min="0" step="any" value={o.setup_min} onChange={(e) => upd(i, "setup_min", e.target.value)} /></Field>
             <Field rotulo={i === 0 ? "Ciclo (s/un)" : ""}><input type="number" min="0" step="any" value={o.ciclo_seg} onChange={(e) => upd(i, "ciclo_seg", e.target.value)} /></Field>
+            <Field rotulo={i === 0 ? `Rende (${item.unidade}) por 1 ${uSaida(o.centro_trabalho_id) || "un. da máquina"}` : ""}>
+              <input type="number" min="0" step="any" value={o.fator_item} onChange={(e) => upd(i, "fator_item", e.target.value)} title="Quantas unidades do ITEM saem de 1 unidade de saída da máquina (ex.: 1 m de bobina de 1,25 m = 1,25 m²; 1 m de perfil = 1/6 de barra de 6 m)" />
+            </Field>
             <button className="btn btn-sm btn-danger" onClick={() => setOps(ops.filter((_, j) => j !== i))} disabled={ops.length === 1}>✕</button>
           </div>
         ))}
       </div>
       <div className="row" style={{ marginTop: 10 }}>
-        <button className="btn btn-sm" onClick={() => setOps([...ops, { sequencia: (Math.max(...ops.map((o) => Number(o.sequencia) || 0)) || 0) + 10, centro_trabalho_id: "", descricao: "", setup_min: 0, ciclo_seg: 0 }])}>+ Operação</button>
+        <button className="btn btn-sm" onClick={() => setOps([...ops, { sequencia: (Math.max(...ops.map((o) => Number(o.sequencia) || 0)) || 0) + 10, centro_trabalho_id: "", descricao: "", setup_min: 0, ciclo_seg: 0, fator_item: 1 }])}>+ Operação</button>
         <span className="spacer" />
         <button className="btn btn-primary" disabled={!valido || ocupado} onClick={salvar}>Criar revisão</button>
       </div>
@@ -111,8 +115,8 @@ function AbaRoteiro({ item, pode }) {
       {data?.length ? data.map((r) => (
         <Card key={r.id} titulo={`Revisão ${r.revisao}`} acoes={<span className="row"><StatusBadge status={r.status} />{pode && r.status === "rascunho" && (
           <button className="btn btn-sm btn-primary" disabled={ocupado} onClick={async () => { if (await rodar(() => api(`/api/cadastros/roteiro/${r.id}/publicar`, { method: "POST" }), "Roteiro publicado (vigente)")) reload(); }}>Publicar</button>)}</span>}>
-          <table className="tbl"><thead><tr><th>Seq.</th><th>Centro</th><th>Descrição</th><th className="r">Setup</th><th className="r">Ciclo</th></tr></thead>
-            <tbody>{r.operacoes.map((o) => <tr key={o.id}><td>{o.sequencia}</td><td>{nomes[o.centro_trabalho_id]?.nome || `#${o.centro_trabalho_id}`}</td><td>{o.descricao || "—"}</td><td className="r">{fmt.num(o.setup_min)} min</td><td className="r">{fmt.num(o.ciclo_seg, 3)} s/un</td></tr>)}</tbody>
+          <table className="tbl"><thead><tr><th>Seq.</th><th>Centro</th><th>Descrição</th><th className="r">Setup</th><th className="r">Ciclo</th><th className="r">Rendimento</th></tr></thead>
+            <tbody>{r.operacoes.map((o) => <tr key={o.id}><td>{o.sequencia}</td><td>{nomes[o.centro_trabalho_id]?.nome || `#${o.centro_trabalho_id}`}</td><td>{o.descricao || "—"}</td><td className="r">{fmt.num(o.setup_min)} min</td><td className="r">{fmt.num(o.ciclo_seg, 3)} s/un</td><td className="r">{Number(o.fator_item) !== 1 ? `1 ${nomes[o.centro_trabalho_id]?.unidade_saida || "un"} = ${fmt.num(o.fator_item, 4)} ${item.unidade}` : "—"}</td></tr>)}</tbody>
           </table>
         </Card>
       )) : <Vazio>Sem roteiro cadastrado.</Vazio>}

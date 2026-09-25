@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from api.domains.nucleo.db import get_db
+from api.domains.nucleo.db import SessaoDB
 from api.domains.nucleo.tipos import Num
 from api.domains.qualidade import service as svc
 from api.modules.permissions import exige_permissao
@@ -85,56 +85,56 @@ def _nc(n) -> dict:
 
 
 @router.get("/planos", response_model=list[PlanoOut], dependencies=_ver)
-def planos(item_id: Optional[int] = None, s: Session = Depends(get_db)):
+def planos(item_id: Optional[int] = None, s: Session = SessaoDB):
     return svc.listar_planos(s, item_id)
 
 
 @router.post("/planos", response_model=PlanoOut, status_code=201)
-def criar_plano(body: PlanoIn, s: Session = Depends(get_db), u=_ger):
+def criar_plano(body: PlanoIn, s: Session = SessaoDB, u=_ger):
     return svc.criar_plano(s, body.item_id, body.nome, [c.model_dump() for c in body.caracteristicas])
 
 
 @router.get("/inspecoes", dependencies=_ver)
-def inspecoes(item_id: Optional[int] = None, resultado: Optional[str] = Query(None, pattern="^(aprovado|reprovado)$"), limit: int = Query(100, le=500), s: Session = Depends(get_db)):
+def inspecoes(item_id: Optional[int] = None, resultado: Optional[str] = Query(None, pattern="^(aprovado|reprovado)$"), limit: int = Query(100, le=500), s: Session = SessaoDB):
     return [_insp(i) for i in svc.listar_inspecoes(s, item_id=item_id, resultado=resultado, limit=limit)]
 
 
 @router.post("/inspecoes", status_code=201)
-def registrar(body: InspecaoIn, s: Session = Depends(get_db), u=Depends(exige_permissao("qualidade:gerenciar"))):
+def registrar(body: InspecaoIn, s: Session = SessaoDB, u=Depends(exige_permissao("qualidade:gerenciar"))):
     return _insp(svc.registrar_inspecao(s, body.plano_id, dict(body.medicoes), inspetor=u["tx_name"], ordem_id=body.ordem_id, lote_id=body.lote_id, observacao=body.observacao))
 
 
 @router.get("/inspecoes/{id}/laudo", dependencies=_ver)
-def laudo(id: int, s: Session = Depends(get_db)):
+def laudo(id: int, s: Session = SessaoDB):
     return svc.laudo(s, id)
 
 
 @router.get("/cep/{carac_id}", dependencies=_ver)
-def cep(carac_id: int, ultimas: int = Query(60, ge=5, le=500), s: Session = Depends(get_db)):
+def cep(carac_id: int, ultimas: int = Query(60, ge=5, le=500), s: Session = SessaoDB):
     return svc.cep(s, carac_id, ultimas)
 
 
 @router.get("/indicadores", dependencies=_ver)
-def indicadores(s: Session = Depends(get_db)):
+def indicadores(s: Session = SessaoDB):
     return svc.indicadores(s)
 
 
 @router.get("/nao-conformidades", dependencies=_ver)
-def ncs(status: Optional[str] = None, s: Session = Depends(get_db)):
+def ncs(status: Optional[str] = None, s: Session = SessaoDB):
     return [_nc(n) for n in svc.listar_ncs(s, status)]
 
 
 @router.post("/nao-conformidades", status_code=201)
-def abrir_nc(body: NcIn, s: Session = Depends(get_db), u=_ger):
+def abrir_nc(body: NcIn, s: Session = SessaoDB, u=_ger):
     return _nc(svc.abrir_nc(s, usuario=u["tx_name"], **body.model_dump()))
 
 
 @router.post("/nao-conformidades/{id}/tratar")
-def tratar_nc(id: int, body: NcTratarIn, s: Session = Depends(get_db), u=_ger):
+def tratar_nc(id: int, body: NcTratarIn, s: Session = SessaoDB, u=_ger):
     return _nc(svc.tratar_nc(s, id, **body.model_dump()))
 
 
 @router.post("/lotes/{lote_id}/liberar")
-def liberar_lote(lote_id: int, body: LiberarLoteIn, s: Session = Depends(get_db), u=Depends(exige_permissao("qualidade:liberar"))):
+def liberar_lote(lote_id: int, body: LiberarLoteIn, s: Session = SessaoDB, u=Depends(exige_permissao("qualidade:liberar"))):
     l = svc.liberar_lote(s, lote_id, usuario=u["tx_name"], justificativa=body.justificativa)
     return {"id": l.id, "status": l.status}

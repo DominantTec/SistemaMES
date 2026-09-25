@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from api.domains.fiscal import service as svc
-from api.domains.nucleo.db import get_db
+from api.domains.nucleo.db import SessaoDB
 from api.modules.permissions import exige_permissao
 
 router = APIRouter(prefix="/api/fiscal", tags=["fiscal"])
@@ -26,20 +26,20 @@ def _n(n) -> dict:
 
 
 @router.get("/notas", dependencies=_ver)
-def notas(status: Optional[str] = None, limit: int = Query(100, le=500), s: Session = Depends(get_db)):
+def notas(status: Optional[str] = None, limit: int = Query(100, le=500), s: Session = SessaoDB):
     return [_n(n) for n in svc.listar(s, status, limit)]
 
 
 @router.post("/pedidos/{pedido_id}/preparar", status_code=201)
-def preparar(pedido_id: int, s: Session = Depends(get_db), u=_ger):
+def preparar(pedido_id: int, s: Session = SessaoDB, u=_ger):
     return _n(svc.preparar_do_pedido(s, pedido_id))
 
 
 @router.post("/notas/{id}/emitir")
-def emitir(id: int, s: Session = Depends(get_db), u=_ger):
+def emitir(id: int, s: Session = SessaoDB, u=_ger):
     return _n(svc.emitir(s, id, u["tx_name"]))
 
 
 @router.post("/notas/{id}/cancelar")
-def cancelar(id: int, body: CancelarIn, s: Session = Depends(get_db), u=_ger):
+def cancelar(id: int, body: CancelarIn, s: Session = SessaoDB, u=_ger):
     return _n(svc.cancelar(s, id, u["tx_name"], body.justificativa))

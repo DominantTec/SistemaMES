@@ -6,7 +6,7 @@ Confiabilidade lê as ordens de serviço do chão de fábrica (`tb_ordem_servico
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
 
@@ -92,6 +92,8 @@ def registrar_execucao(s: Session, plano_id: int, *, data: Optional[date] = None
     data = data or date.today()
     if p.ultima_execucao and data < p.ultima_execucao:
         raise RegraViolada("Data anterior à última execução registrada")
+    if data > date.today() + timedelta(days=1):                       # +1 dia: turno da noite que vira a meia-noite
+        raise RegraViolada("Data de execução no futuro")
     s.execute(text("INSERT INTO erp.execucao_preventiva (plano_id, executada_em, executor, observacao) VALUES (:p, :d, :e, :o)"),
               {"p": plano_id, "d": data, "e": executor, "o": observacao})
     p.ultima_execucao = data

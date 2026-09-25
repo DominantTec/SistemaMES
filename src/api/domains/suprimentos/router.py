@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from api.domains.nucleo import auditoria
-from api.domains.nucleo.db import get_db
+from api.domains.nucleo.db import SessaoDB
 from api.domains.nucleo.tipos import Num
 from api.domains.suprimentos import service as svc
 from api.modules.permissions import exige_permissao
@@ -79,45 +79,45 @@ class RecebimentoIn(BaseModel):
 
 @router.get("/pedidos", response_model=list[PedidoCompraOut], dependencies=_ver)
 def listar(status: Optional[str] = None, fornecedor_id: Optional[int] = None, limit: int = Query(100, le=500), offset: int = 0,
-           s: Session = Depends(get_db)):
+           s: Session = SessaoDB):
     return svc.listar(s, status=status, fornecedor_id=fornecedor_id, limit=limit, offset=offset)
 
 
 @router.get("/pedidos/{id}", response_model=PedidoCompraOut, dependencies=_ver)
-def obter(id: int, s: Session = Depends(get_db)):
+def obter(id: int, s: Session = SessaoDB):
     return svc.obter(s, id)
 
 
 @router.post("/pedidos", response_model=PedidoCompraOut, status_code=201)
-def criar(body: PedidoCompraIn, s: Session = Depends(get_db), u=_ger):
+def criar(body: PedidoCompraIn, s: Session = SessaoDB, u=_ger):
     p = svc.criar(s, **body.model_dump())
     auditoria.registrar(s, usuario=u["tx_name"], acao="criar", entidade="pedido_compra", entidade_id=p.id, detalhes={"numero": p.numero})
     return p
 
 
 @router.put("/pedidos/{id}", response_model=PedidoCompraOut)
-def atualizar(id: int, body: PedidoCompraUpdate, s: Session = Depends(get_db), u=_ger):
+def atualizar(id: int, body: PedidoCompraUpdate, s: Session = SessaoDB, u=_ger):
     p = svc.atualizar(s, id, **body.model_dump())
     auditoria.registrar(s, usuario=u["tx_name"], acao="atualizar", entidade="pedido_compra", entidade_id=id)
     return p
 
 
 @router.post("/pedidos/{id}/enviar", response_model=PedidoCompraOut)
-def enviar(id: int, s: Session = Depends(get_db), u=_ger):
+def enviar(id: int, s: Session = SessaoDB, u=_ger):
     p = svc.enviar(s, id)
     auditoria.registrar(s, usuario=u["tx_name"], acao="enviar", entidade="pedido_compra", entidade_id=id)
     return p
 
 
 @router.post("/pedidos/{id}/cancelar", response_model=PedidoCompraOut)
-def cancelar(id: int, s: Session = Depends(get_db), u=_ger):
+def cancelar(id: int, s: Session = SessaoDB, u=_ger):
     p = svc.cancelar(s, id)
     auditoria.registrar(s, usuario=u["tx_name"], acao="cancelar", entidade="pedido_compra", entidade_id=id)
     return p
 
 
 @router.post("/pedidos/{id}/receber", status_code=201)
-def receber(id: int, body: RecebimentoIn, s: Session = Depends(get_db), u=_ger):
+def receber(id: int, body: RecebimentoIn, s: Session = SessaoDB, u=_ger):
     rec = svc.receber(s, id, [l.model_dump() for l in body.linhas], nota_fiscal=body.nota_fiscal, usuario=u["tx_name"],
                       observacao=body.observacao)
     auditoria.registrar(s, usuario=u["tx_name"], acao="receber", entidade="pedido_compra", entidade_id=id,

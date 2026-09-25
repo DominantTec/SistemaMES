@@ -35,3 +35,23 @@ def instalar_handlers(app: FastAPI) -> None:
         return JSONResponse(corpo, status_code=exc.status)
 
     app.add_exception_handler(ErroNegocio, _handler)
+
+    # Rede de segurança: erro do banco que escapou das validações vira resposta de negócio, não 500 "Internal Server Error".
+    from sqlalchemy.exc import DataError, IntegrityError, OperationalError
+
+    async def _dados(_: Request, exc: DataError):
+        return JSONResponse({"detail": "Valor numérico ou de texto fora do limite aceito pelo cadastro"}, status_code=422)
+
+    async def _integridade(_: Request, exc: IntegrityError):
+        return JSONResponse({"detail": "A operação viola uma regra de integridade dos dados (valor inválido ou registro duplicado)"}, status_code=409)
+
+    async def _operacional(_: Request, exc: OperationalError):
+        msg = str(getattr(exc, "orig", exc)).lower()
+        if "deadlock" in msg or "could not serialize" in msg or "lock timeout" in msg:
+            return JSONResponse({"detail": "Outra operação está mexendo nos mesmos registros — tente novamente"}, status_code=503,
+                                headers={"Retry-After": "1"})
+        raise exc
+
+    app.add_exception_handler(DataError, _dados)
+    app.add_exception_handler(IntegrityError, _integridade)
+    app.add_exception_handler(OperationalError, _operacional)

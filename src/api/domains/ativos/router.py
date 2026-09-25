@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from api.domains.ativos import service as svc
 from api.domains.cadastros.models import CentroTrabalho
-from api.domains.nucleo.db import get_db
+from api.domains.nucleo.db import SessaoDB
 from api.domains.nucleo.tipos import Num
 from api.modules.permissions import exige_permissao
 
@@ -34,7 +34,7 @@ class ExecucaoIn(BaseModel):
 
 
 @router.get("/preventivas", dependencies=_ver)
-def preventivas(s: Session = Depends(get_db)):
+def preventivas(s: Session = SessaoDB):
     nomes = {c.id: c.nome for c in s.scalars(select(CentroTrabalho))}
     return [{"plano_id": x.plano.id, "centro_id": x.plano.centro_id, "centro": nomes.get(x.plano.centro_id), "nome": x.plano.nome,
              "periodicidade_dias": x.plano.periodicidade_dias, "periodicidade_horas": None if x.plano.periodicidade_horas is None else float(x.plano.periodicidade_horas),
@@ -43,17 +43,17 @@ def preventivas(s: Session = Depends(get_db)):
 
 
 @router.post("/preventivas", status_code=201)
-def criar(body: PlanoIn, s: Session = Depends(get_db), u=_ger):
+def criar(body: PlanoIn, s: Session = SessaoDB, u=_ger):
     p = svc.criar_plano(s, **body.model_dump())
     return {"id": p.id}
 
 
 @router.post("/preventivas/{id}/executar")
-def executar(id: int, body: ExecucaoIn, s: Session = Depends(get_db), u=_ger):
+def executar(id: int, body: ExecucaoIn, s: Session = SessaoDB, u=_ger):
     p = svc.registrar_execucao(s, id, data=body.data, executor=u["tx_name"], observacao=body.observacao)
     return {"id": p.id, "ultima_execucao": p.ultima_execucao}
 
 
 @router.get("/confiabilidade/{id_ihm}", dependencies=_ver)
-def confiabilidade(id_ihm: int, dias: int = Query(90, ge=7, le=730), s: Session = Depends(get_db)):
+def confiabilidade(id_ihm: int, dias: int = Query(90, ge=7, le=730), s: Session = SessaoDB):
     return svc.confiabilidade(s, id_ihm, dias=dias)

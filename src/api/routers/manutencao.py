@@ -6,6 +6,8 @@ from pydantic import BaseModel
 
 from api.services.auth import autenticar_websocket, usuario_atual
 from api.modules.permissions import exige_permissao
+from api.domains.nucleo.erros import Conflito, NaoEncontrado
+from api.services.db import run_query
 from api.services.queries import (
     get_os_manutencao,
     create_os_manual,
@@ -73,25 +75,30 @@ def manutentores(ihm_id: int):
 
 @router.post("", dependencies=[Depends(exige_permissao("manutencao:gerenciar"))])
 def create_os(body: CreateOSBody):
+    if run_query("SELECT id_ihm FROM tb_ihm WHERE id_ihm = :i", {"i": body.id_ihm}).empty:
+        raise NaoEncontrado(f"Máquina {body.id_ihm} não encontrada")
     id_os = create_os_manual(body.model_dump())
     return {"id_os": id_os, "ok": True}
 
 
 @router.patch("/{os_id}/iniciar", dependencies=[Depends(exige_permissao("manutencao:gerenciar"))])
 def iniciar(os_id: int, body: IniciarBody):
-    iniciar_atendimento_os(os_id, body.manutentor or "")
+    if not iniciar_atendimento_os(os_id, body.manutentor or ""):
+        raise Conflito("OS inexistente ou não está aberta (só OS aberta pode iniciar)")
     return {"ok": True}
 
 
 @router.patch("/{os_id}/concluir", dependencies=[Depends(exige_permissao("manutencao:gerenciar"))])
 def concluir(os_id: int, body: ConcluirBody):
-    concluir_os(os_id, body.problema or "", body.solucao or "", body.manutentor or "")
+    if not concluir_os(os_id, body.problema or "", body.solucao or "", body.manutentor or ""):
+        raise Conflito("OS inexistente ou já encerrada (só OS aberta/em andamento conclui)")
     return {"ok": True}
 
 
 @router.patch("/{os_id}/cancelar", dependencies=[Depends(exige_permissao("manutencao:gerenciar"))])
 def cancelar(os_id: int, body: CancelarBody):
-    cancelar_os(os_id, body.motivo or "")
+    if not cancelar_os(os_id, body.motivo or ""):
+        raise Conflito("OS inexistente ou já encerrada (só OS aberta/em andamento cancela)")
     return {"ok": True}
 
 

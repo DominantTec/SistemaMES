@@ -174,6 +174,11 @@ def _dados(b: Optional[Bom]) -> Optional[motor_bom.BomDados]:
                               tuple(motor_bom.LinhaBom(l.componente_id, l.quantidade, l.perda_pct) for l in b.linhas))
 
 
+def bom_dados_por_id(s: Session, bom_id: int) -> Optional[motor_bom.BomDados]:
+    """A revisão EXATA da BOM (a que a OP congelou ao ser criada), não a vigente de hoje."""
+    return _dados(s.get(Bom, bom_id))
+
+
 def obter_bom_dados(s: Session):
     """Devolve `obter_bom(item_id)` com cache por chamada — insumo do motor de explosão/MRP."""
     cache: dict[int, Optional[motor_bom.BomDados]] = {}
@@ -213,6 +218,7 @@ def listar_centros(s: Session, ativo: bool | None = True) -> Sequence[CentroTrab
 
 
 def criar_centro(s: Session, dados: CentroIn) -> CentroTrabalho:
+    _checar_unidade(s, dados.unidade_saida)
     c = CentroTrabalho(**dados.model_dump())
     with _conflito(s, f"Já existe centro de trabalho '{dados.codigo}'"):
         s.add(c)
@@ -221,6 +227,7 @@ def criar_centro(s: Session, dados: CentroIn) -> CentroTrabalho:
 
 def atualizar_centro(s: Session, id_: int, dados: CentroIn) -> CentroTrabalho:
     c = _obter(s, CentroTrabalho, id_, "Centro de trabalho")
+    _checar_unidade(s, dados.unidade_saida)
     with _conflito(s, f"Já existe centro de trabalho '{dados.codigo}'"):
         for k, v in dados.model_dump().items():
             setattr(c, k, v)

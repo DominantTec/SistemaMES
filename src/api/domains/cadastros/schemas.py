@@ -90,6 +90,8 @@ class CentroIn(BaseModel):
     eficiencia_pct: Num = Field(default=Decimal(85), gt=0, le=100)
     custo_hora: Num = Field(default=Decimal(0), ge=0)
     ativo: bool = True
+    unidade_saida: str = Field(default="UN", min_length=1)              # grandeza em que a máquina mede o resultado (UN, M, KG, M2…)
+    fator_contador: Num = Field(default=Decimal(1), gt=0)               # valor de 1 pulso do contador bruto nessa unidade (ex.: 0,001 m)
 
 
 class CentroOut(CentroIn, _Saida):
@@ -101,7 +103,8 @@ class OperacaoIn(BaseModel):
     centro_trabalho_id: int
     descricao: str = ""
     setup_min: Num = Field(default=Decimal(0), ge=0)
-    ciclo_seg: Num = Field(default=Decimal(0), ge=0)
+    ciclo_seg: Num = Field(default=Decimal(0), ge=0)                    # segundos por unidade do ITEM
+    fator_item: Num = Field(default=Decimal(1), gt=0)                   # unidades do item por 1 unidade de saída da máquina
 
 
 class RoteiroIn(BaseModel):

@@ -12,7 +12,7 @@ from api.domains.cadastros.schemas import ItemOut
 from api.domains.estoque import service as svc
 from api.domains.estoque.models import Deposito, Lote
 from api.domains.nucleo import auditoria
-from api.domains.nucleo.db import get_db
+from api.domains.nucleo.db import SessaoDB
 from api.domains.nucleo.tipos import Num
 from api.modules.permissions import exige_permissao
 
@@ -92,12 +92,12 @@ class PosicaoOut(BaseModel):
 
 @router.get("/posicao", response_model=list[PosicaoOut], dependencies=_ver)
 def posicao(q: Optional[str] = None, abaixo_minimo: bool = False, tipo: Optional[str] = None,
-            limit: int = Query(200, le=1000), offset: int = 0, s: Session = Depends(get_db)):
+            limit: int = Query(200, le=1000), offset: int = 0, s: Session = SessaoDB):
     return svc.posicoes(s, q=q, abaixo_minimo=abaixo_minimo, tipo=tipo, limit=limit, offset=offset)
 
 
 @router.get("/itens/{item_id}", dependencies=_ver)
-def detalhe_item(item_id: int, s: Session = Depends(get_db)):
+def detalhe_item(item_id: int, s: Session = SessaoDB):
     p = svc.posicao(s, item_id)
     return {"item_id": item_id, "fisico": p.fisico, "reservado": p.reservado, "disponivel": p.disponivel,
             "locais": svc.saldos_por_local(s, item_id)}
@@ -105,12 +105,18 @@ def detalhe_item(item_id: int, s: Session = Depends(get_db)):
 
 @router.get("/movimentos", response_model=list[MovimentoOut], dependencies=_ver)
 def movimentos(item_id: Optional[int] = None, doc_tipo: Optional[str] = None, doc_id: Optional[int] = None,
-               limit: int = Query(100, le=1000), offset: int = 0, s: Session = Depends(get_db)):
+               limit: int = Query(100, le=1000), offset: int = 0, s: Session = SessaoDB):
     return svc.movimentos(s, item_id=item_id, doc_tipo=doc_tipo, doc_id=doc_id, limit=limit, offset=offset)
 
 
 @router.post("/movimentos", response_model=list[MovimentoOut], status_code=201)
-def registrar(body: MovimentoIn, s: Session = Depends(get_db), u=_ger):
+def registrar(body: MovimentoIn, s: Session = SessaoDB, u=_ger):
+    if body.tipo in ("saida_venda", "saida_producao") and not body.permitir_negativo:
+        svc.travar_itens(s, [body.item_id])
+        livre = svc.posicao(s, body.item_id).disponivel                 # físico − reservado por pedidos/OPs
+        if body.quantidade > livre:
+            raise svc.SaldoInsuficiente(f"Saldo livre insuficiente: só há {max(livre, 0)} (o resto está reservado para pedidos/ordens); "
+                                        "use permitir_negativo=true para forçar a saída", item_id=body.item_id, disponivel=float(max(livre, 0)))
     ms = svc.registrar_movimento(s, usuario=u["tx_name"], doc_tipo="manual", **body.model_dump())
     auditoria.registrar(s, usuario=u["tx_name"], acao=f"movimento:{body.tipo}", entidade="item", entidade_id=body.item_id,
                         detalhes={"quantidade": float(body.quantidade), "obs": body.observacao})
@@ -118,7 +124,7 @@ def registrar(body: MovimentoIn, s: Session = Depends(get_db), u=_ger):
 
 
 @router.post("/transferencias", status_code=201)
-def transferir(body: TransferenciaIn, s: Session = Depends(get_db), u=_ger):
+def transferir(body: TransferenciaIn, s: Session = SessaoDB, u=_ger):
     saida, entrada = svc.transferir(s, usuario=u["tx_name"], **body.model_dump())
     auditoria.registrar(s, usuario=u["tx_name"], acao="transferencia", entidade="item", entidade_id=body.item_id,
                         detalhes=body.model_dump(mode="json"))
@@ -126,7 +132,7 @@ def transferir(body: TransferenciaIn, s: Session = Depends(get_db), u=_ger):
 
 
 @router.post("/inventario")
-def inventario(body: InventarioIn, s: Session = Depends(get_db), u=_ger):
+def inventario(body: InventarioIn, s: Session = SessaoDB, u=_ger):
     m = svc.inventario(s, usuario=u["tx_name"], **body.model_dump())
     auditoria.registrar(s, usuario=u["tx_name"], acao="inventario", entidade="item", entidade_id=body.item_id,
                         detalhes=body.model_dump(mode="json"))
@@ -134,36 +140,36 @@ def inventario(body: InventarioIn, s: Session = Depends(get_db), u=_ger):
 
 
 @router.get("/depositos", dependencies=_ver)
-def depositos(s: Session = Depends(get_db)):
+def depositos(s: Session = SessaoDB):
     return [{"id": d.id, "codigo": d.codigo, "nome": d.nome, "ativo": d.ativo} for d in s.scalars(select(Deposito).order_by(Deposito.id))]
 
 
 @router.post("/depositos", status_code=201)
-def criar_deposito(body: DepositoIn, s: Session = Depends(get_db), u=_ger):
+def criar_deposito(body: DepositoIn, s: Session = SessaoDB, u=_ger):
     d = svc.criar_deposito(s, body.codigo, body.nome)
     return {"id": d.id, "codigo": d.codigo, "nome": d.nome}
 
 
 @router.get("/lotes", dependencies=_ver)
-def lotes(item_id: int, s: Session = Depends(get_db)):
+def lotes(item_id: int, s: Session = SessaoDB):
     return [{"id": l.id, "codigo": l.codigo, "validade": l.validade, "status": l.status, "saldo": svc.saldo(s, item_id, lote_id=l.id)}
             for l in s.scalars(select(Lote).where(Lote.item_id == item_id).order_by(Lote.validade.asc().nulls_last(), Lote.id))]
 
 
 @router.patch("/lotes/{lote_id}/status")
-def status_lote(lote_id: int, status: Literal["liberado", "bloqueado", "quarentena"], s: Session = Depends(get_db), u=_ger):
+def status_lote(lote_id: int, status: Literal["liberado", "bloqueado", "quarentena"], s: Session = SessaoDB, u=_ger):
     l = svc.alterar_status_lote(s, lote_id, status)
     auditoria.registrar(s, usuario=u["tx_name"], acao="lote:status", entidade="lote", entidade_id=lote_id, detalhes={"status": status})
     return {"id": l.id, "status": l.status}
 
 
 @router.post("/reservas", status_code=201)
-def reservar(body: ReservaIn, s: Session = Depends(get_db), u=_ger):
+def reservar(body: ReservaIn, s: Session = SessaoDB, u=_ger):
     r = svc.reservar(s, **body.model_dump())
     return {"id": r.id, "status": r.status}
 
 
 @router.delete("/reservas/{reserva_id}")
-def cancelar_reserva(reserva_id: int, s: Session = Depends(get_db), u=_ger):
+def cancelar_reserva(reserva_id: int, s: Session = SessaoDB, u=_ger):
     r = svc.cancelar_reserva(s, reserva_id)
     return {"id": r.id, "status": r.status}

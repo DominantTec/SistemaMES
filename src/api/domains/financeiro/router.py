@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from api.domains.custos import service as custos
 from api.domains.financeiro import service as svc
-from api.domains.nucleo.db import get_db
+from api.domains.nucleo.db import SessaoDB
 from api.domains.nucleo.tipos import Num
 from api.modules.permissions import exige_permissao
 
@@ -54,47 +54,47 @@ class TituloOut(BaseModel):
 
 @router.get("/titulos", response_model=list[TituloOut], dependencies=_ver)
 def listar(tipo: Optional[str] = Query(None, pattern="^(receber|pagar)$"), status: Optional[str] = None, vencidos: bool = False,
-           pessoa_id: Optional[int] = None, limit: int = Query(200, le=1000), offset: int = 0, s: Session = Depends(get_db)):
+           pessoa_id: Optional[int] = None, limit: int = Query(200, le=1000), offset: int = 0, s: Session = SessaoDB):
     return svc.listar(s, tipo=tipo, status=status, vencidos=vencidos, pessoa_id=pessoa_id, limit=limit, offset=offset)
 
 
 @router.post("/titulos", response_model=TituloOut, status_code=201)
-def criar(body: TituloIn, s: Session = Depends(get_db), u=_ger):
+def criar(body: TituloIn, s: Session = SessaoDB, u=_ger):
     t = svc.criar(s, **body.model_dump())
     s.flush()
     return t
 
 
 @router.post("/titulos/{id}/baixar", response_model=TituloOut)
-def baixar(id: int, body: BaixaIn, s: Session = Depends(get_db), u=_ger):
+def baixar(id: int, body: BaixaIn, s: Session = SessaoDB, u=_ger):
     return svc.baixar(s, id, valor=body.valor, data=body.data, forma=body.forma, usuario=u["tx_name"])
 
 
 @router.post("/titulos/{id}/cancelar", response_model=TituloOut)
-def cancelar(id: int, s: Session = Depends(get_db), u=_ger):
+def cancelar(id: int, s: Session = SessaoDB, u=_ger):
     return svc.cancelar(s, id, usuario=u["tx_name"])
 
 
 @router.get("/resumo", dependencies=_ver)
-def resumo(s: Session = Depends(get_db)):
+def resumo(s: Session = SessaoDB):
     return svc.resumo(s)
 
 
 @router.get("/fluxo-caixa", dependencies=_ver)
-def fluxo(dias: int = Query(90, ge=1, le=730), passo: int = Query(7, ge=1, le=90), saldo_inicial: Decimal = Decimal(0), s: Session = Depends(get_db)):
+def fluxo(dias: int = Query(90, ge=1, le=730), passo: int = Query(7, ge=1, le=90), saldo_inicial: Decimal = Decimal(0), s: Session = SessaoDB):
     return svc.fluxo_caixa(s, dias=dias, passo=passo, saldo_inicial=saldo_inicial)
 
 
 @router.get("/custos/ordens", dependencies=_ver)
-def custos_ordens(s: Session = Depends(get_db)):
+def custos_ordens(s: Session = SessaoDB):
     return custos.ordens(s)
 
 
 @router.get("/custos/ordens/{id}", dependencies=_ver)
-def custo_ordem(id: int, s: Session = Depends(get_db)):
+def custo_ordem(id: int, s: Session = SessaoDB):
     return custos.custo_ordem(s, id)
 
 
 @router.get("/margem/pedidos/{id}", dependencies=_ver)
-def margem(id: int, s: Session = Depends(get_db)):
+def margem(id: int, s: Session = SessaoDB):
     return custos.margem_pedido(s, id)

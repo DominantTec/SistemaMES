@@ -33,6 +33,9 @@ function DetalheOrdem({ ordem: o0, itens, centros, pode, onClose, onFeito }) {
   const [ap, setAp] = useState({});
   const item = (itens || []).find((i) => i.id === ordem.item_id);
   const cn = (id) => (centros || []).find((c) => c.id === id)?.nome || `#${id}`;
+  const uMaq = (id) => (centros || []).find((c) => c.id === id)?.unidade_saida || "UN";
+  const uItem = item?.unidade || "UN";
+  const temProducao = ordem.operacoes.some((op) => Number(op.quantidade_boa) > 0 || Number(op.quantidade_refugo) > 0);
   const depois = () => { reload(); onFeito(); };
   const chamar = (rota, msg) => async () => rodar(() => api(`/api/pcp/ordens/${ordem.id}/${rota}`, { method: "POST" }), msg).then((ok) => ok && depois());
   async function liberar() {
@@ -42,7 +45,7 @@ function DetalheOrdem({ ordem: o0, itens, centros, pode, onClose, onFeito }) {
   }
   async function apontar(seq) {
     const v = ap[seq] || {};
-    const ok = await rodar(() => api(`/api/pcp/ordens/${ordem.id}/apontar`, { method: "POST", body: { sequencia: seq, quantidade_boa: Number(v.boa || 0), quantidade_refugo: Number(v.refugo || 0) } }), "Produção apontada");
+    const ok = await rodar(() => api(`/api/pcp/ordens/${ordem.id}/apontar`, { method: "POST", body: { sequencia: seq, quantidade_boa: Number(v.boa || 0), quantidade_refugo: Number(v.refugo || 0), unidade: v.em || "maquina" } }), "Produção apontada");
     if (ok) { setAp({ ...ap, [seq]: {} }); depois(); }
   }
   const aberta = ["liberada", "em_execucao"].includes(ordem.status);
@@ -53,8 +56,8 @@ function DetalheOrdem({ ordem: o0, itens, centros, pode, onClose, onFeito }) {
         <button className="btn" onClick={onClose}>Fechar</button>
         {pode && ordem.status === "planejada" && <button className="btn" disabled={ocupado} onClick={chamar("firmar", "OP firmada")}>Firmar</button>}
         {pode && ["planejada", "firme"].includes(ordem.status) && <button className="btn btn-primary" disabled={ocupado} onClick={liberar}>Liberar para produção</button>}
-        {pode && aberta && ordem.quantidade_produzida > 0 && <button className="btn" disabled={ocupado} onClick={chamar("encerrar", "OP encerrada")}>Encerrar (parcial)</button>}
-        {pode && !["encerrada", "cancelada"].includes(ordem.status) && ordem.quantidade_produzida === 0 && <button className="btn btn-danger" disabled={ocupado} onClick={chamar("cancelar", "OP cancelada")}>Cancelar</button>}
+        {pode && aberta && temProducao && <button className="btn" disabled={ocupado} onClick={chamar("encerrar", "OP encerrada")}>Encerrar (parcial)</button>}
+        {pode && !["encerrada", "cancelada"].includes(ordem.status) && !temProducao && <button className="btn btn-danger" disabled={ocupado} onClick={chamar("cancelar", "OP cancelada")}>Cancelar</button>}
       </>}>
       <div className="row" style={{ marginBottom: 10 }}>
         <StatusBadge status={ordem.status} /><Badge>{ordem.origem}</Badge><span className="muted">Prioridade {ordem.prioridade} · Necessário em {fmt.data(ordem.necessario_em)} · Plano {fmt.dataHora(ordem.inicio_planejado)} → {fmt.dataHora(ordem.fim_planejado)}</span>
@@ -62,16 +65,18 @@ function DetalheOrdem({ ordem: o0, itens, centros, pode, onClose, onFeito }) {
       </div>
       {faltas?.length > 0 && <div className="warnbox"><b>Faltas de material na liberação:</b> {faltas.map((f) => `${f.codigo} (faltam ${fmt.num(f.falta)})`).join(", ")}. Gere compras pelo MRP.</div>}
       <div className="kpis">
-        <Kpi2 r="Planejado" v={fmt.num(ordem.quantidade)} /><Kpi2 r="Produzido" v={fmt.num(ordem.quantidade_produzida)} s={`${fmt.num(pct, 0)}%`} /><Kpi2 r="Refugo" v={fmt.num(ordem.quantidade_refugo)} />
+        <Kpi2 r={`Planejado (${uItem})`} v={fmt.num(ordem.quantidade)} /><Kpi2 r="Produzido" v={fmt.num(ordem.quantidade_produzida)} s={`${fmt.num(pct, 0)}%`} /><Kpi2 r="Refugo" v={fmt.num(ordem.quantidade_refugo)} />
       </div>
       <Card titulo="Operações">
-        <table className="tbl"><thead><tr><th>Seq.</th><th>Centro</th><th>Status</th><th className="r">Boas</th><th className="r">Refugo</th><th>Janela planejada</th>{aberta && pode && <th>Apontar</th>}</tr></thead>
+        <table className="tbl"><thead><tr><th>Seq.</th><th>Centro</th><th>Status</th><th className="r">Boas ({uItem})</th><th className="r">Refugo</th><th>Na máquina</th><th>Janela planejada</th>{aberta && pode && <th>Apontar</th>}</tr></thead>
           <tbody>{ordem.operacoes.map((op) => (
             <tr key={op.id}><td>{op.sequencia}</td><td>{cn(op.centro_trabalho_id)}</td><td><StatusBadge status={op.status} /></td><td className="r">{fmt.num(op.quantidade_boa)}</td><td className="r">{fmt.num(op.quantidade_refugo)}</td>
+              <td className="muted">{Number(op.fator_item) !== 1 || uMaq(op.centro_trabalho_id) !== uItem ? `${fmt.num(op.medida_boa, 3)} ${uMaq(op.centro_trabalho_id)}` : "—"}</td>
               <td className="muted">{fmt.dataHora(op.inicio_planejado)} → {fmt.dataHora(op.fim_planejado)}</td>
               {aberta && pode && <td>{op.status !== "concluida" && <span className="row" style={{ flexWrap: "nowrap" }}>
-                <input type="number" min="0" step="any" placeholder="boas" style={{ width: 70 }} value={ap[op.sequencia]?.boa ?? ""} onChange={(e) => setAp({ ...ap, [op.sequencia]: { ...ap[op.sequencia], boa: e.target.value } })} />
-                <input type="number" min="0" step="any" placeholder="refugo" style={{ width: 70 }} value={ap[op.sequencia]?.refugo ?? ""} onChange={(e) => setAp({ ...ap, [op.sequencia]: { ...ap[op.sequencia], refugo: e.target.value } })} />
+                <input type="number" min="0" step="any" placeholder={`boas (${(ap[op.sequencia]?.em || "maquina") === "item" ? uItem : uMaq(op.centro_trabalho_id)})`} style={{ width: 90 }} value={ap[op.sequencia]?.boa ?? ""} onChange={(e) => setAp({ ...ap, [op.sequencia]: { ...ap[op.sequencia], boa: e.target.value } })} />
+                <input type="number" min="0" step="any" placeholder="refugo" style={{ width: 80 }} value={ap[op.sequencia]?.refugo ?? ""} onChange={(e) => setAp({ ...ap, [op.sequencia]: { ...ap[op.sequencia], refugo: e.target.value } })} />
+                {(Number(op.fator_item) !== 1 || uMaq(op.centro_trabalho_id) !== uItem) && <select value={ap[op.sequencia]?.em || "maquina"} onChange={(e) => setAp({ ...ap, [op.sequencia]: { ...ap[op.sequencia], em: e.target.value } })} title="Em que unidade você está lançando"><option value="maquina">{uMaq(op.centro_trabalho_id)} (máquina)</option><option value="item">{uItem} (item)</option></select>}
                 <button className="btn btn-sm btn-primary" disabled={ocupado || !(Number(ap[op.sequencia]?.boa) > 0 || Number(ap[op.sequencia]?.refugo) > 0)} onClick={() => apontar(op.sequencia)}>OK</button></span>}</td>}</tr>))}</tbody></table>
       </Card>
     </Modal>

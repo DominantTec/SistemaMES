@@ -55,7 +55,7 @@ def montar_entrada(s: Session, hoje: date, horizonte_dias: int) -> EntradaMRP:
         fim = (op.fim_planejado.date() if op.fim_planejado else None) or op.necessario_em or hoje
         inicio = (op.inicio_planejado.date() if op.inicio_planejado else None) or hoje
         recebimentos.append(Recebimento(op.item_id, fim, op.restante, op.numero))
-        bom = obter_bom(op.item_id)
+        bom = cadastros.bom_dados_por_id(s, op.bom_id) if op.bom_id else obter_bom(op.item_id)   # BOM congelada da OP
         if bom is not None:
             for l in bom.linhas:
                 demandas.append(Demanda(l.componente_id, inicio, quantidade_componente(l, bom, op.restante), f"{op.numero} (material)"))
@@ -97,7 +97,7 @@ def listar_sugestoes(s: Session, *, status: Optional[str] = "sugerida", tipo: Op
 
 
 def _sugestao(s: Session, sugestao_id: int) -> MrpSugestao:
-    sg = s.get(MrpSugestao, sugestao_id)
+    sg = s.get(MrpSugestao, sugestao_id, with_for_update=True)     # duas conversões simultâneas não geram duas OPs/compras
     if sg is None:
         raise NaoEncontrado(f"Sugestão {sugestao_id} não encontrada")
     if sg.status != "sugerida":

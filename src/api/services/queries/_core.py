@@ -5816,7 +5816,7 @@ def create_os_manual(data: dict) -> int:
 
 
 def iniciar_atendimento_os(id_os: int, manutentor: str = "") -> None:
-    run_query_update("""
+    return run_query_update("""
         UPDATE dbo.tb_ordem_servico
         SET tx_status='em_andamento',
             dt_inicio_atendimento=GETDATE(),
@@ -5827,7 +5827,7 @@ def iniciar_atendimento_os(id_os: int, manutentor: str = "") -> None:
 
 
 def concluir_os(id_os: int, problema: str = "", solucao: str = "", manutentor: str = "") -> None:
-    run_query_update("""
+    return run_query_update("""
         UPDATE dbo.tb_ordem_servico
         SET tx_status='concluida',
             dt_conclusao=GETDATE(),
@@ -5844,7 +5844,7 @@ def concluir_os(id_os: int, problema: str = "", solucao: str = "", manutentor: s
 
 
 def cancelar_os(id_os: int, motivo: str = "") -> None:
-    run_query_update("""
+    return run_query_update("""
         UPDATE dbo.tb_ordem_servico
         SET tx_status='cancelada',
             dt_conclusao=GETDATE(),

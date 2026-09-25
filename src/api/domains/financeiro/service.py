@@ -20,8 +20,9 @@ ABERTOS = ("aberto", "parcial")
 FORMAS = ("pix", "boleto", "transferencia", "cartao", "dinheiro", "cheque", "compensacao")
 
 
-def obter(s: Session, titulo_id: int) -> Titulo:
-    t = s.get(Titulo, titulo_id)
+def obter(s: Session, titulo_id: int, *, travar: bool = False) -> Titulo:
+    """`travar=True` (FOR UPDATE): duas baixas simultâneas do mesmo título não passam as duas."""
+    t = s.get(Titulo, titulo_id, with_for_update=travar)
     if t is None:
         raise NaoEncontrado(f"Título {titulo_id} não encontrado")
     return t
@@ -70,7 +71,7 @@ def listar(s: Session, *, tipo: Optional[str] = None, status: Optional[str] = No
 def baixar(s: Session, titulo_id: int, *, valor: Optional[Decimal] = None, data: Optional[date] = None, forma: Optional[str] = None,
            usuario: Optional[str] = None) -> Titulo:
     """Baixa total (valor omitido) ou parcial. Não aceita pagar mais que o saldo."""
-    t = obter(s, titulo_id)
+    t = obter(s, titulo_id, travar=True)
     if t.status not in ABERTOS:
         raise Conflito(f"Título '{t.status}' não aceita baixa")
     if forma is not None and forma not in FORMAS:
@@ -87,7 +88,7 @@ def baixar(s: Session, titulo_id: int, *, valor: Optional[Decimal] = None, data:
 
 
 def cancelar(s: Session, titulo_id: int, usuario: Optional[str] = None) -> Titulo:
-    t = obter(s, titulo_id)
+    t = obter(s, titulo_id, travar=True)
     if t.status not in ABERTOS or t.valor_pago > 0:
         raise Conflito("Só título aberto e sem baixas pode ser cancelado")
     t.status = "cancelado"

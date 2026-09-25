@@ -5,9 +5,11 @@ Os domínios novos NÃO funcionam sobre SQL Server — `postgres_ativo()` deixa 
 """
 from __future__ import annotations
 
+import inspect
 from contextlib import contextmanager
 from typing import Iterator
 
+from fastapi import Depends
 from sqlalchemy import MetaData
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -57,3 +59,12 @@ def get_db() -> Iterator[Session]:
     """Dependência FastAPI: uma sessão por requisição, com commit no sucesso."""
     with sessao() as s:
         yield s
+
+
+# FastAPI >= 0.118 roda o "depois do yield" das dependências DEPOIS de enviar a resposta (escopo "request", o padrão).
+# Aqui isso é um bug: o commit da transação ficaria depois de o cliente receber o 201, e a requisição seguinte (duplo clique,
+# front que cria e já lista, integração) leria o estado antigo — e a última gravação vence, corrompendo saldos/quantidades.
+# `scope="function"` faz o commit acontecer ANTES de a resposta sair (comportamento das versões antigas). Nas versões que
+# ainda não têm o parâmetro, o comportamento padrão já é esse.
+_ESCOPO = {"scope": "function"} if "scope" in inspect.signature(Depends).parameters else {}
+SessaoDB = Depends(get_db, **_ESCOPO)

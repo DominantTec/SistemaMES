@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from api.domains.ia import acoes, ferramentas as ftools, llm, runtime, analise_service
 from api.domains.ia.models import NIVEIS, Acao, ConfigAgente, Conversa, Licao
 from api.domains.nucleo import auditoria
-from api.domains.nucleo.db import get_db
+from api.domains.nucleo.db import SessaoDB
 from api.modules import registry
 from api.modules.permissions import exige_permissao
 
@@ -65,25 +65,25 @@ def status():
 
 
 @router.get("/agentes", dependencies=[_ver])
-def agentes(s: Session = Depends(get_db)):
+def agentes(s: Session = SessaoDB):
     return [{"agente": c.agente, "descricao": c.descricao, "nivel": c.nivel_autonomia, "nivel_descricao": NIVEIS[c.nivel_autonomia],
              "limites": c.limites, "atualizado_por": c.atualizado_por} for c in s.scalars(select(ConfigAgente).order_by(ConfigAgente.agente))]
 
 
 @router.put("/agentes/{agente}")
-def configurar(agente: str, body: ConfigIn, s: Session = Depends(get_db), u=_ger):
+def configurar(agente: str, body: ConfigIn, s: Session = SessaoDB, u=_ger):
     c = acoes.configurar(s, agente, nivel=body.nivel, limites=body.limites, usuario=u["tx_name"])
     return {"agente": c.agente, "nivel": c.nivel_autonomia, "limites": c.limites}
 
 
 @router.post("/conversas", status_code=201)
-def criar_conversa(body: ConversaIn, s: Session = Depends(get_db), u=Depends(exige_permissao("ia:ver"))):
+def criar_conversa(body: ConversaIn, s: Session = SessaoDB, u=Depends(exige_permissao("ia:ver"))):
     c = runtime.nova_conversa(s, usuario=u["tx_name"], agente=body.agente, titulo=body.titulo)
     return {"id": c.id, "agente": c.agente, "titulo": c.titulo}
 
 
 @router.get("/conversas")
-def listar_conversas(s: Session = Depends(get_db), u=Depends(exige_permissao("ia:ver"))):
+def listar_conversas(s: Session = SessaoDB, u=Depends(exige_permissao("ia:ver"))):
     cs = s.scalars(select(Conversa).where(Conversa.usuario == u["tx_name"]).order_by(Conversa.atualizado_em.desc()).limit(50))
     return [{"id": c.id, "agente": c.agente, "titulo": c.titulo, "atualizado_em": c.atualizado_em} for c in cs]
 
@@ -96,13 +96,13 @@ def _minha(s: Session, id_: int, u) -> Conversa:
 
 
 @router.get("/conversas/{id}/mensagens")
-def mensagens(id: int, s: Session = Depends(get_db), u=Depends(exige_permissao("ia:ver"))):
+def mensagens(id: int, s: Session = SessaoDB, u=Depends(exige_permissao("ia:ver"))):
     c = _minha(s, id, u)
     return [{"id": m.id, "papel": m.papel, "conteudo": m.conteudo, "ferramentas": m.ferramentas, "uso": m.uso, "criado_em": m.criado_em} for m in c.mensagens]
 
 
 @router.post("/conversas/{id}/mensagens")
-def perguntar(id: int, body: MensagemIn, s: Session = Depends(get_db), u=Depends(exige_permissao("ia:ver"))):
+def perguntar(id: int, body: MensagemIn, s: Session = SessaoDB, u=Depends(exige_permissao("ia:ver"))):
     c = _minha(s, id, u)
     try:
         r = runtime.responder(s, _provedor(), c, body.texto, papel=u["tx_role"], permissoes=_permissoes(u))
@@ -112,23 +112,23 @@ def perguntar(id: int, body: MensagemIn, s: Session = Depends(get_db), u=Depends
 
 
 @router.get("/acoes", dependencies=[_ver])
-def listar_acoes(status: Optional[str] = None, agente: Optional[str] = None, limit: int = Query(100, le=300), s: Session = Depends(get_db)):
+def listar_acoes(status: Optional[str] = None, agente: Optional[str] = None, limit: int = Query(100, le=300), s: Session = SessaoDB):
     acoes.expirar_antigas(s)
     return [_acao(a) for a in acoes.listar(s, status=status, agente=agente, limit=limit)]
 
 
 @router.post("/acoes/{id}/aprovar")
-def aprovar(id: int, s: Session = Depends(get_db), u=Depends(exige_permissao("ia:ver"))):
+def aprovar(id: int, s: Session = SessaoDB, u=Depends(exige_permissao("ia:ver"))):
     return _acao(acoes.decidir(s, id, aprovar=True, usuario=u["tx_name"], permissoes=_permissoes(u)))
 
 
 @router.post("/acoes/{id}/rejeitar")
-def rejeitar(id: int, s: Session = Depends(get_db), u=Depends(exige_permissao("ia:ver"))):
+def rejeitar(id: int, s: Session = SessaoDB, u=Depends(exige_permissao("ia:ver"))):
     return _acao(acoes.decidir(s, id, aprovar=False, usuario=u["tx_name"], permissoes=_permissoes(u)))
 
 
 @router.get("/licoes", dependencies=[_ver])
-def licoes(status: Optional[str] = None, s: Session = Depends(get_db)):
+def licoes(status: Optional[str] = None, s: Session = SessaoDB):
     stmt = select(Licao).order_by(Licao.id.desc()).limit(100)
     if status:
         stmt = stmt.where(Licao.status == status)
@@ -136,7 +136,7 @@ def licoes(status: Optional[str] = None, s: Session = Depends(get_db)):
 
 
 @router.post("/licoes/{id}/{decisao}")
-def decidir_licao(id: int, decisao: str, s: Session = Depends(get_db), u=_ger):
+def decidir_licao(id: int, decisao: str, s: Session = SessaoDB, u=_ger):
     if decisao not in ("aprovar", "rejeitar"):
         raise HTTPException(404)
     l = s.get(Licao, id)
@@ -148,7 +148,7 @@ def decidir_licao(id: int, decisao: str, s: Session = Depends(get_db), u=_ger):
 
 
 @router.post("/analises/ciclo", dependencies=[Depends(exige_permissao("twin:ver"))])
-def analise_ciclo(body: CicloIn, s: Session = Depends(get_db), u=Depends(exige_permissao("ia:ver"))):
+def analise_ciclo(body: CicloIn, s: Session = SessaoDB, u=Depends(exige_permissao("ia:ver"))):
     """Análise de ciclo de trabalho SEM LLM (determinística) — o mesmo cálculo que o agente usa."""
     ctx = ftools.Contexto(usuario=u["tx_name"], papel=u["tx_role"], agente="processo", permissoes=_permissoes(u))
     try:
@@ -158,17 +158,17 @@ def analise_ciclo(body: CicloIn, s: Session = Depends(get_db), u=Depends(exige_p
 
 
 @router.post("/episodios/{machine_id}/sincronizar")
-def sincronizar_episodios(machine_id: int, horas: float = Query(24, gt=0, le=720), s: Session = Depends(get_db), u=_ger):
+def sincronizar_episodios(machine_id: int, horas: float = Query(24, gt=0, le=720), s: Session = SessaoDB, u=_ger):
     return analise_service.sincronizar_episodios(s, machine_id, horas)
 
 
 @router.get("/episodios/{machine_id}", dependencies=[_ver])
-def episodios(machine_id: int, s: Session = Depends(get_db)):
+def episodios(machine_id: int, s: Session = SessaoDB):
     return analise_service.listar_episodios(s, machine_id)
 
 
 @router.get("/briefing")
-def briefing(narrativa: bool = False, s: Session = Depends(get_db), u=Depends(exige_permissao("ia:ver"))):
+def briefing(narrativa: bool = False, s: Session = SessaoDB, u=Depends(exige_permissao("ia:ver"))):
     """Briefing de turno. Sempre traz os DADOS (sem LLM); com `narrativa=true` e IA disponível, o Copiloto escreve o resumo executivo."""
     ctx = ftools.Contexto(usuario=u["tx_name"], papel=u["tx_role"], agente="copiloto", permissoes=_permissoes(u))
     dados_ = {}

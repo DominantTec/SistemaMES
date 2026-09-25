@@ -141,7 +141,8 @@ def test_sombra_no_legado_e_sincronizacao_de_producao(db, fabrica):
     ops.apontar(db, o.id, 10, boa=D(10))
     # o CLP conta 4 boas + 1 refugo na máquina da montagem → o ERP recebe o delta como apontamento 'mes'
     db.execute(text("UPDATE tb_ordem_producao SET nu_produzido=4, nu_refugo=1 WHERE id_ordem=:i"), {"i": o.id_ordem_legado})
-    assert legado.sincronizar_producao(db) == [{"ordem_id": o.id, "numero": o.numero, "boa": 4.0, "refugo": 1.0}]
+    feitos = legado.sincronizar_producao(db)
+    assert [{k: f[k] for k in ("ordem_id", "numero", "boa", "refugo")} for f in feitos] == [{"ordem_id": o.id, "numero": o.numero, "boa": 4.0, "refugo": 1.0}]
     assert legado.sincronizar_producao(db) == []                         # idempotente
     db.execute(text("UPDATE tb_ordem_producao SET nu_produzido=7 WHERE id_ordem=:i"), {"i": o.id_ordem_legado})
     assert legado.sincronizar_producao(db)[0]["boa"] == 3.0

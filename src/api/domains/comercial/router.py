@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from api.domains.comercial import service as svc
 from api.domains.nucleo import auditoria
-from api.domains.nucleo.db import get_db
+from api.domains.nucleo.db import SessaoDB
 from api.domains.nucleo.tipos import Num
 from api.modules.permissions import exige_permissao
 
@@ -79,45 +79,45 @@ def _dump(body: PedidoVendaIn | PedidoVendaUpdate):
 
 @router.get("/pedidos", response_model=list[PedidoVendaOut], dependencies=_ver)
 def listar(status: Optional[str] = None, cliente_id: Optional[int] = None, q: Optional[str] = None,
-           limit: int = Query(100, le=500), offset: int = 0, s: Session = Depends(get_db)):
+           limit: int = Query(100, le=500), offset: int = 0, s: Session = SessaoDB):
     return svc.listar(s, status=status, cliente_id=cliente_id, q=q, limit=limit, offset=offset)
 
 
 @router.get("/pedidos/{id}", response_model=PedidoVendaOut, dependencies=_ver)
-def obter(id: int, s: Session = Depends(get_db)):
+def obter(id: int, s: Session = SessaoDB):
     return svc.obter(s, id)
 
 
 @router.post("/pedidos", response_model=PedidoVendaOut, status_code=201)
-def criar(body: PedidoVendaIn, s: Session = Depends(get_db), u=_ger):
+def criar(body: PedidoVendaIn, s: Session = SessaoDB, u=_ger):
     p = svc.criar(s, **_dump(body))
     auditoria.registrar(s, usuario=u["tx_name"], acao="criar", entidade="pedido_venda", entidade_id=p.id, detalhes={"numero": p.numero})
     return p
 
 
 @router.put("/pedidos/{id}", response_model=PedidoVendaOut)
-def atualizar(id: int, body: PedidoVendaUpdate, s: Session = Depends(get_db), u=_ger):
+def atualizar(id: int, body: PedidoVendaUpdate, s: Session = SessaoDB, u=_ger):
     p = svc.atualizar(s, id, **_dump(body))
     auditoria.registrar(s, usuario=u["tx_name"], acao="atualizar", entidade="pedido_venda", entidade_id=id)
     return p
 
 
 @router.post("/pedidos/{id}/aprovar", response_model=PedidoVendaOut)
-def aprovar(id: int, s: Session = Depends(get_db), u=_ger):
+def aprovar(id: int, s: Session = SessaoDB, u=_ger):
     p = svc.aprovar(s, id)
     auditoria.registrar(s, usuario=u["tx_name"], acao="aprovar", entidade="pedido_venda", entidade_id=id)
     return p
 
 
 @router.post("/pedidos/{id}/cancelar", response_model=PedidoVendaOut)
-def cancelar(id: int, s: Session = Depends(get_db), u=_ger):
+def cancelar(id: int, s: Session = SessaoDB, u=_ger):
     p = svc.cancelar(s, id)
     auditoria.registrar(s, usuario=u["tx_name"], acao="cancelar", entidade="pedido_venda", entidade_id=id)
     return p
 
 
 @router.post("/pedidos/{id}/expedir", response_model=PedidoVendaOut)
-def expedir(id: int, body: ExpedicaoIn, s: Session = Depends(get_db), u=_ger):
+def expedir(id: int, body: ExpedicaoIn, s: Session = SessaoDB, u=_ger):
     p = svc.expedir(s, id, body.linhas, usuario=u["tx_name"])
     auditoria.registrar(s, usuario=u["tx_name"], acao="expedir", entidade="pedido_venda", entidade_id=id, detalhes={"linhas": body.linhas})
     return p

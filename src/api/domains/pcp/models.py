@@ -56,6 +56,7 @@ class OrdemOperacao(Base):
     descricao: Mapped[str] = mapped_column(Text, default="")
     setup_min: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal(0))
     ciclo_seg: Mapped[Decimal] = mapped_column(Numeric(12, 4), default=Decimal(0))
+    fator_item: Mapped[Decimal] = mapped_column(Numeric(24, 10), default=Decimal(1))   # congelado do roteiro na criação da OP
     quantidade_boa: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal(0))
     quantidade_refugo: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal(0))
     status: Mapped[str] = mapped_column(Text, default="pendente")
@@ -64,6 +65,15 @@ class OrdemOperacao(Base):
     inicio_real: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     fim_real: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ordem: Mapped[OrdemProducao] = relationship(back_populates="operacoes")
+
+    @property
+    def medida_boa(self) -> Decimal:
+        """Boas na unidade da MÁQUINA (m, kg…): o que o operador lê no painel. `quantidade_boa` está na unidade do item."""
+        return (self.quantidade_boa / (self.fator_item or Decimal(1))).quantize(Decimal("0.0001"))
+
+    @property
+    def medida_refugo(self) -> Decimal:
+        return (self.quantidade_refugo / (self.fator_item or Decimal(1))).quantize(Decimal("0.0001"))
 
 
 class Apontamento(Base):
@@ -77,6 +87,22 @@ class Apontamento(Base):
     origem: Mapped[str] = mapped_column(Text, default="manual")
     usuario: Mapped[str | None] = mapped_column(Text)
     observacao: Mapped[str | None] = mapped_column(Text)
+    # o que foi lançado na unidade da máquina (m, kg…) e o delta bruto do contador (MES); quantidade_* já está na unidade do ITEM
+    medida_boa: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
+    medida_refugo: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
+    unidade_medida: Mapped[str | None] = mapped_column(Text)
+    contador_boa: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
+    contador_refugo: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
+
+
+class MesLeitura(Base):
+    """Última leitura BRUTA do contador da máquina por operação: o delta vem daqui (e um contador reiniciado no CLP é detectado)."""
+    __tablename__ = "mes_leitura"
+    __table_args__ = S
+    operacao_id: Mapped[int] = mapped_column(ForeignKey("erp.ordem_operacao.id", ondelete="CASCADE"), primary_key=True)
+    ultimo_boa: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal(0))
+    ultimo_refugo: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal(0))
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class MrpExecucao(Base):

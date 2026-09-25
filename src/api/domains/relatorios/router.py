@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from api.domains.nucleo.db import get_db
+from api.domains.nucleo.db import SessaoDB
 from api.domains.relatorios import service as svc
 from api.modules import registry
 from api.modules.permissions import exige_permissao
@@ -21,7 +21,7 @@ def catalogo(u=Depends(exige_permissao("relatorios:ver"))):
 
 
 @router.get("/{nome}")
-def baixar(nome: str, formato: Literal["csv", "xlsx", "json"] = "csv", s: Session = Depends(get_db), u=Depends(exige_permissao("relatorios:ver"))):
+def baixar(nome: str, formato: Literal["csv", "xlsx", "json"] = "csv", s: Session = SessaoDB, u=Depends(exige_permissao("relatorios:ver"))):
     from fastapi import HTTPException
     if nome in svc.RELATORIOS and svc.RELATORIOS[nome][1] not in registry.permissoes_do_papel(u["tx_role"]):
         raise HTTPException(403, f"Sem a permissão '{svc.RELATORIOS[nome][1]}' para este relatório.")

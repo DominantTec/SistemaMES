@@ -36,8 +36,12 @@ def _numero(s: Session) -> str:
     return f"PV-{n:06d}"
 
 
-def obter(s: Session, pedido_id: int) -> PedidoVenda:
-    p = s.scalar(select(PedidoVenda).options(selectinload(PedidoVenda.itens)).where(PedidoVenda.id == pedido_id))
+def obter(s: Session, pedido_id: int, *, travar: bool = False) -> PedidoVenda:
+    """`travar=True` (FOR UPDATE): aprovar/cancelar/expedir simultâneos do mesmo pedido são serializados (o 2º relê o estado novo)."""
+    stmt = select(PedidoVenda).options(selectinload(PedidoVenda.itens)).where(PedidoVenda.id == pedido_id)
+    if travar:
+        stmt = stmt.with_for_update()
+    p = s.scalar(stmt)
     if p is None:
         raise NaoEncontrado(f"Pedido de venda {pedido_id} não encontrado")
     return p
@@ -97,7 +101,7 @@ def criar(s: Session, *, cliente_id: int, itens: list[dict], entrega_prometida: 
 
 def atualizar(s: Session, pedido_id: int, *, itens: Optional[list[dict]] = None, entrega_prometida: Optional[date] = None,
               observacoes: Optional[str] = None) -> PedidoVenda:
-    p = obter(s, pedido_id)
+    p = obter(s, pedido_id, travar=True)
     if p.status != "rascunho":
         raise Conflito(f"Só pedidos em rascunho podem ser editados (este está '{p.status}')")
     if itens is not None:
@@ -121,6 +125,7 @@ def _mudar_status(p: PedidoVenda, novo: str) -> None:
 
 def _sincronizar_reservas(s: Session, p: PedidoVenda) -> dict[int, Decimal]:
     """Refaz as reservas do pedido: para cada linha pendente reserva o que houver disponível (até o pendente)."""
+    estoque.travar_itens(s, [i.item_id for i in p.itens])        # o disponível lido a seguir é o verdadeiro
     estoque.cancelar_reservas(s, DOC, p.id)
     reservado: dict[int, Decimal] = {}
     for i in p.itens:
@@ -135,7 +140,7 @@ def _sincronizar_reservas(s: Session, p: PedidoVenda) -> dict[int, Decimal]:
 
 
 def aprovar(s: Session, pedido_id: int) -> PedidoVenda:
-    p = obter(s, pedido_id)
+    p = obter(s, pedido_id, travar=True)
     _mudar_status(p, "aprovado")
     if not p.itens:
         raise RegraViolada("Pedido sem itens")
@@ -152,7 +157,7 @@ def aprovar(s: Session, pedido_id: int) -> PedidoVenda:
 
 
 def cancelar(s: Session, pedido_id: int) -> PedidoVenda:
-    p = obter(s, pedido_id)
+    p = obter(s, pedido_id, travar=True)
     if any(i.quantidade_atendida > 0 for i in p.itens):
         raise Conflito("Pedido com expedição não pode ser cancelado (faça uma devolução)")
     _mudar_status(p, "cancelado")
@@ -164,11 +169,12 @@ def cancelar(s: Session, pedido_id: int) -> PedidoVenda:
 
 def expedir(s: Session, pedido_id: int, linhas: list[dict], usuario: Optional[str] = None) -> PedidoVenda:
     """`linhas`: [{linha, quantidade}]. Baixa o estoque (FEFO se controla lote), atualiza o atendimento e o status."""
-    p = obter(s, pedido_id)
+    p = obter(s, pedido_id, travar=True)
     if p.status not in ("aprovado", "em_producao", "parcial"):
         raise Conflito(f"Pedido '{p.status}' não pode ser expedido")
     por_linha = {i.linha: i for i in p.itens}
     enviados, valor = [], D(0)
+    estoque.travar_itens(s, [i.item_id for i in p.itens])   # o disponível lido abaixo é o verdadeiro
     estoque.cancelar_reservas(s, DOC, p.id)            # libera a reserva antes de baixar (evita bloquear a própria saída)
     for l in linhas:
         i = por_linha.get(l["linha"])
@@ -177,6 +183,10 @@ def expedir(s: Session, pedido_id: int, linhas: list[dict], usuario: Optional[st
         q = D(l["quantidade"])
         if q <= 0 or q > i.pendente:
             raise RegraViolada(f"Quantidade inválida na linha {i.linha}: pendente {i.pendente}", linha=i.linha)
+        livre = estoque.posicao(s, i.item_id).disponivel      # já sem a reserva deste pedido; o que sobra é o que NÃO está reservado p/ outros
+        if q > livre:
+            raise estoque.SaldoInsuficiente(f"Estoque livre insuficiente na linha {i.linha}: disponível {max(livre, D(0))} "
+                               "(o resto está reservado para outros pedidos/ordens)", linha=i.linha, disponivel=float(max(livre, D(0))))
         estoque.registrar_movimento(s, item_id=i.item_id, quantidade=q, tipo="saida_venda", doc_tipo=DOC, doc_id=p.id,
                                     custo_unitario=None, usuario=usuario)
         i.quantidade_atendida += q
