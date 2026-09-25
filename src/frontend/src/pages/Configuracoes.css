@@ -1075,3 +1075,116 @@
   background: #dc2626;
   color: #fff;
 }
+
+/* ── Tipos de Máquina (Fase 6) ────────────────────────────── */
+.cfg-tipos-root {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 560px;
+}
+
+.cfg-tipos-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--card, #fff);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.cfg-tipos-table th,
+.cfg-tipos-table td {
+  text-align: left;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.cfg-tipos-table th {
+  background: var(--sidebar-bg, #f3f4f6);
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+  text-transform: uppercase;
+}
+
+.cfg-tipos-acoes {
+  display: flex;
+  gap: 10px;
+}
+
+.cfg-tipos-acoes button {
+  background: none;
+  border: none;
+  color: var(--brand);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 0;
+}
+
+.cfg-tipos-form {
+  background: var(--card, #fff);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 320px;
+}
+
+.cfg-tipos-form h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.cfg-tipos-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cfg-tipos-form input {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 14px;
+}
+
+.cfg-tipos-erro {
+  background: #fee2e2;
+  color: #b91c1c;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.cfg-tipos-form-btns {
+  display: flex;
+  gap: 10px;
+}
+
+.cfg-tipos-form-btns button[type="submit"] {
+  background: var(--brand);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 9px 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cfg-tipos-form-btns button[type="submit"]:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.cfg-tipos-form-btns button[type="button"] {
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 14px;
+  cursor: pointer;
+}

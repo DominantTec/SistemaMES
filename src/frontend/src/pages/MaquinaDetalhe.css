@@ -594,3 +594,13 @@
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* Atalho para o gêmeo digital (só aparece em tipos com twin registrado) */
+.md-twin-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 16px; border-radius: 10px; font-size: 13px; font-weight: 600;
+  color: #fff; background: var(--brand, #1f6feb); text-decoration: none;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--brand, #1f6feb) 35%, transparent);
+  transition: transform .12s, filter .12s;
+}
+.md-twin-btn:hover { filter: brightness(1.08); transform: translateY(-1px); }

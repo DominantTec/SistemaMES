@@ -7,16 +7,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from api.routers.health import router as health_router
-from api.routers.line import router as lines_router
-from api.routers.machine import router as machines_router
-from api.routers.overview import router as overview_router
-from api.routers.config import router as config_router
-from api.routers.historico import router as historico_router
-from api.routers.ordens import router as ordens_router
-from api.routers.alertas import router as alertas_router
-from api.routers.manutencao import router as manutencao_router
-from api.services.queries import ensure_ordens_table, recalcular_turno_ordens_ativas, setup_ghost_data
-from api.services.settings import enabled_modules, is_enabled
+from api.modules import registry
+from api.services.queries import recalcular_turno_ordens_ativas, setup_ghost_data
+from api.services.settings import is_enabled
+from api.services.db import ensure_telemetry_schema, USA_POSTGRES
 
 
 class SafeJSONResponse(JSONResponse):
@@ -54,18 +48,74 @@ async def _background_recalc():
         await asyncio.sleep(2)
 
 
+async def _loop_outbox():
+    """Despacha os eventos de domínio pendentes (outbox) a cada segundo."""
+    from api.domains.nucleo import outbox
+    from api.domains.nucleo.db import sessao
+    while True:
+        try:
+            await asyncio.to_thread(lambda: _com_sessao(lambda s: outbox.processar(s)))
+        except Exception:
+            pass
+        await asyncio.sleep(1)
+
+
+async def _loop_mes():
+    """Converte os contadores do chão de fábrica (legado) em apontamentos do ERP."""
+    from api.domains.pcp import legado
+    while True:
+        try:
+            await asyncio.to_thread(lambda: _com_sessao(legado.sincronizar_producao))
+        except Exception:
+            pass
+        await asyncio.sleep(5)
+
+
+async def _loop_webhooks():
+    """Envia as entregas de webhook pendentes (com backoff) a cada 5 s."""
+    from api.domains.integracoes import service as integ
+    while True:
+        try:
+            await asyncio.to_thread(lambda: _com_sessao(lambda s: integ.entregar_pendentes(s, integ.enviar_http)))
+        except Exception:
+            pass
+        await asyncio.sleep(5)
+
+
+def _com_sessao(fn):
+    from api.domains.nucleo.db import sessao
+    with sessao() as s:
+        return fn(s)
+
+
+def _iniciar_tarefas_pcp2():
+    from api.domains.pcp.reacoes import registrar_reacoes
+    registrar_reacoes()
+    from api.domains.financeiro.reacoes import registrar_reacoes as registrar_financeiro
+    registrar_financeiro()
+    if is_enabled("integracoes"):
+        from api.domains.integracoes.service import registrar_reacoes as registrar_webhooks
+        registrar_webhooks()
+        asyncio.create_task(_loop_webhooks())
+    asyncio.create_task(_loop_outbox())
+    if is_enabled("pcp"):
+        asyncio.create_task(_loop_mes())
+
+
 @app.on_event("startup")
 async def startup():
-    try:
-        ensure_ordens_table()
-    except Exception:
-        pass  # Não bloqueia o boot caso DB ainda esteja subindo
     try:
         setup_ghost_data()
     except Exception:
         pass
+    try:
+        ensure_telemetry_schema()
+    except Exception:
+        pass  # Não bloqueia o boot caso o Postgres/TimescaleDB ainda esteja subindo
     if is_enabled("op"):
         asyncio.create_task(_background_recalc())
+    if USA_POSTGRES:
+        _iniciar_tarefas_pcp2()
 
 app.add_middleware(
     CORSMiddleware,
@@ -76,23 +126,12 @@ app.add_middleware(
 )
 
 
-@app.get("/api/modules")
-async def get_modules():
-    return list(enabled_modules)
-
-
-# Base — sempre ativos
+# health não é um módulo de negócio (é infraestrutura — o healthcheck do Docker
+# bate nele sem sessão), fica fora do registry, sempre incluído.
 app.include_router(health_router)
-app.include_router(lines_router)
-app.include_router(machines_router)
-app.include_router(overview_router)
-app.include_router(config_router)
-app.include_router(historico_router)
 
-# Módulos opcionais
-if is_enabled("op"):
-    app.include_router(ordens_router)
-if is_enabled("alertas"):
-    app.include_router(alertas_router)
-if is_enabled("os"):
-    app.include_router(manutencao_router)
+# Os módulos se registram sozinhos, a partir dos manifestos em
+# api/modules/manifestos.py: é o registry quem sabe o que existe, resolve a flag
+# de cada um contra MODULES, monta o catálogo de permissões e só então registra o
+# router — módulo desligado nunca ganha rota (404, não 403) nem permissão.
+registry.instalar(app)

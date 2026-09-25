@@ -1,18 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useModule } from "../context/ModulesContext";
+import { useAuth } from "../context/AuthContext";
 import {
   BarChart, Bar, XAxis, YAxis, Cell, Tooltip,
   ResponsiveContainer, ReferenceLine,
   AreaChart, Area, CartesianGrid,
 } from "recharts";
 import { getMachineView } from "./machineViews/registry";
+import { temTwin } from "../twin/machines/registry";
+import { apiFetch, wsUrl } from "../services/api";
 import "./MaquinaDetalhe.css";
 import "./Manutencao.css";
-
-const DEFAULT_API = `http://${window.location.hostname}:8000`;
-const API_BASE = import.meta.env.VITE_API_BASE || DEFAULT_API;
-const WS_BASE  = API_BASE.replace(/^http/, "ws");
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -594,13 +592,14 @@ const OS_STATUS_LABELS = { aberta: "Aberta", em_andamento: "Em Andamento", concl
 // ── Seção de OS da máquina ────────────────────────────────────────────────────
 
 function OSHistoricoMaquina({ machineId }) {
-  const osEnabled = useModule("os");
+  const { temPermissao } = useAuth();
+  const osEnabled = temPermissao("manutencao:ver");
   const [osList,  setOsList]  = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!osEnabled) { setLoading(false); return; }
-    fetch(`${API_BASE}/api/manutencao?maquina_id=${machineId}&limite=15`)
+    apiFetch(`/api/manutencao?maquina_id=${machineId}&limite=15`)
       .then(r => r.json())
       .then(d => { setOsList(Array.isArray(d) ? d : []); setLoading(false); })
       .catch(() => setLoading(false));
@@ -685,14 +684,14 @@ export default function MaquinaDetalhe() {
   useEffect(() => {
     aliveRef.current = true;
 
-    fetch(`${API_BASE}/api/machines/${machineId}/detail`)
+    apiFetch(`/api/machines/${machineId}/detail`)
       .then(r => r.json())
       .then(setData)
       .catch(e => setError(String(e)));
 
     const connect = () => {
       if (!aliveRef.current) return;
-      const ws = new WebSocket(`${WS_BASE}/api/machines/ws/${machineId}/detail`);
+      const ws = new WebSocket(wsUrl(`/api/machines/ws/${machineId}/detail`));
       wsRef.current = ws;
       ws.onopen    = () => { retryRef.current = 0; };
       ws.onmessage = (ev) => { try { setData(JSON.parse(ev.data)); } catch {} };
@@ -763,6 +762,12 @@ export default function MaquinaDetalhe() {
         </div>
 
         <div className="md-header-right">
+          {temTwin(data.tipo_maquina) && (
+            <Link to={`/twin/${machineId}`} className="md-twin-btn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2l9 5v10l-9 5-9-5V7z" /><path d="M12 22V12M3 7l9 5 9-5" /></svg>
+              Gêmeo digital
+            </Link>
+          )}
           {data.op_ativa && <OpCompacta op={data.op_ativa} />}
         </div>
       </div>

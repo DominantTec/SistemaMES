@@ -1,13 +1,27 @@
 <!doctype html>
-<html lang="en">
+<html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link id="favicon" rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
+    <!-- lang="en" divergindo do conteúdo (tudo em pt-BR) fazia o Chrome oferecer
+         tradução automática, que reescreve texto por fora do React e desincroniza de
+         updates dinâmicos (achado ao validar a tela da Bausano). notranslate reforça. -->
+    <meta name="google" content="notranslate" />
+    <title>PCP</title>
+    <!-- Fontes de marca opcionais (Poppins/JetBrains Mono p/ a Dominant, entre outros
+         clientes) — só pesam se a instalação referenciar essas famílias via
+         --font-display/--font-mono (ver services/branding.js applyBranding()). -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   </head>
   <body>
     <div id="root"></div>
+    <!-- Escrito em runtime pelo docker-entrypoint.sh (Fase 7) — define
+         window.__BRANDING__ antes do app montar. Não existe em `npm run dev`,
+         só em produção (nginx); services/branding.js tem defaults pra isso. -->
+    <script src="/branding.js"></script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

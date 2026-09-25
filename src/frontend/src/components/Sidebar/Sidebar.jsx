@@ -1,22 +1,30 @@
 import { useEffect, useState } from "react";
-import { NavLink } from "react-router-dom";
-import { useModule } from "../../context/ModulesContext";
+import { NavLink, useNavigate } from "react-router-dom";
+import { useAuth } from "../../context/AuthContext";
+import { apiFetch } from "../../services/api";
+import { getBranding } from "../../services/branding";
 import "./Sidebar.css";
 
-const DEFAULT_API = `http://${window.location.hostname}:8000`;
-const API_BASE = import.meta.env.VITE_API_BASE || DEFAULT_API;
-
 export default function Sidebar() {
-  const hasOp      = useModule("op");
-  const hasAlertas = useModule("alertas");
-  const hasOs      = useModule("os");
+  const { usuario, logout, temPermissao } = useAuth();
+  const branding = getBranding();
+  const hasOp      = temPermissao("ordens:ver");
+  const hasAlertas = temPermissao("alertas:ver");
+  const hasOs      = temPermissao("manutencao:ver");
+  const navigate = useNavigate();
 
   const [linhas,       setLinhas]       = useState([]);
   const [turno,        setTurno]        = useState(null);
   const [alertasBadge, setAlertasBadge] = useState(0);
+  const [acoesIa, setAcoesIa] = useState(0);
+  const modulosNovos = [
+    ["/planejamento", "pcp:ver", "🗓", "Planejamento (PCP)"], ["/vendas", "comercial:ver", "🧾", "Pedidos de venda"], ["/compras", "suprimentos:ver", "🛒", "Compras"],
+    ["/estoque", "estoque:ver", "📦", "Estoque"], ["/financeiro", "financeiro:ver", "💰", "Financeiro e Custos"], ["/qualidade", "qualidade:ver", "✅", "Qualidade"], ["/ativos", "ativos:ver", "🛠", "Ativos e Preventivas"], ["/pessoas", "pessoas:ver", "👥", "Pessoas e Equipes"], ["/fiscal", "fiscal:ver", "🧮", "Notas Fiscais"], ["/relatorios", "relatorios:ver", "📑", "Relatórios"], ["/integracoes", "integracoes:ver", "🔌", "Integrações"], ["/cadastros", "cadastros:ver", "🗂", "Cadastros"], ["/ia", "ia:ver", "✨", "Inteligência Artificial"],
+  ].filter(([, perm]) => temPermissao(perm));
+  const temIa = temPermissao("ia:ver");
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/lines`)
+    apiFetch("/api/lines")
       .then((r) => r.json())
       .then(setLinhas)
       .catch(() => {});
@@ -24,7 +32,7 @@ export default function Sidebar() {
 
   useEffect(() => {
     function fetchTurno() {
-      fetch(`${API_BASE}/api/config/turno/atual`)
+      apiFetch("/api/config/turno/atual")
         .then((r) => r.json())
         .then(setTurno)
         .catch(() => {});
@@ -37,7 +45,7 @@ export default function Sidebar() {
   useEffect(() => {
     if (!hasAlertas) return;
     function fetchAlertStats() {
-      fetch(`${API_BASE}/api/alertas/stats`)
+      apiFetch("/api/alertas/stats")
         .then((r) => r.json())
         .then((d) => setAlertasBadge(d.nao_reconhecidos ?? 0))
         .catch(() => {});
@@ -46,6 +54,19 @@ export default function Sidebar() {
     const id = setInterval(fetchAlertStats, 15_000);
     return () => clearInterval(id);
   }, [hasAlertas]);
+
+  useEffect(() => {
+    if (!temIa) return;
+    const buscar = () => apiFetch("/api/ia/acoes?status=proposta&limit=100").then((r) => (r.ok ? r.json() : [])).then((d) => setAcoesIa(Array.isArray(d) ? d.length : 0)).catch(() => {});
+    buscar();
+    const id = setInterval(buscar, 30_000);
+    return () => clearInterval(id);
+  }, [temIa]);
+
+  function handleLogout() {
+    logout();
+    navigate("/login", { replace: true });
+  }
 
   const emTurno          = turno && turno.nome !== "-";
   const aguardandoInicio = turno && turno.status === "aguardando_inicio";
@@ -58,8 +79,10 @@ export default function Sidebar() {
   return (
     <aside className="sidebar">
       <div className="sb-header">
-        <div className="sb-logo">📈</div>
-        <div className="sb-title">PCP Monitor</div>
+        {branding.logoUrl
+          ? <img className="sb-logo-img" src={branding.logoUrl} alt={branding.nome} />
+          : <div className="sb-logo">{branding.icone}</div>}
+        <div className="sb-title">{branding.nome}</div>
       </div>
 
       <nav className="sb-nav">
@@ -124,6 +147,19 @@ export default function Sidebar() {
         </a>
       </nav>
 
+      {modulosNovos.length > 0 && (
+        <div className="sb-section">
+          <div className="sb-section-title">PLANEJAMENTO E GESTÃO</div>
+          {modulosNovos.map(([to, , ico, rotulo]) => (
+            <NavLink key={to} to={to} className={({ isActive }) => "sb-item" + (isActive ? " active" : "")}>
+              <span className="sb-ico">{ico}</span>
+              <span>{rotulo}</span>
+              {to === "/ia" && acoesIa > 0 && <span className="sb-badge">{acoesIa}</span>}
+            </NavLink>
+          ))}
+        </div>
+      )}
+
       <div className="sb-section">
         <div className="sb-section-title">GESTÃO</div>
         <NavLink
@@ -133,6 +169,15 @@ export default function Sidebar() {
           <span className="sb-ico">⚙</span>
           <span>Configurações</span>
         </NavLink>
+        {temPermissao("usuarios:ver") && (
+          <NavLink
+            to="/usuarios"
+            className={({ isActive }) => "sb-item" + (isActive ? " active" : "")}
+          >
+            <span className="sb-ico">👤</span>
+            <span>Usuários</span>
+          </NavLink>
+        )}
       </div>
 
       <div className="sb-section">
@@ -176,6 +221,16 @@ export default function Sidebar() {
           <div className="progress-bar" style={{ width: `${progresso}%`, background: barColor }} />
         </div>
       </div>
+
+      {usuario && (
+        <div className="sb-user">
+          <div className="sb-user-info">
+            <div className="sb-user-nome">{usuario.tx_name}</div>
+            <div className="sb-user-papel">{usuario.tx_role}</div>
+          </div>
+          <button className="sb-logout" onClick={handleLogout} title="Sair">⏻</button>
+        </div>
+      )}
     </aside>
   );
 }

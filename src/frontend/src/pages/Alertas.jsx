@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
+import { apiFetch, wsUrl } from "../services/api";
 import "./Alertas.css";
-
-const DEFAULT_API  = `http://${window.location.hostname}:8000`;
-const API_BASE     = import.meta.env.VITE_API_BASE || DEFAULT_API;
-const WS_BASE      = API_BASE.replace(/^http/, "ws");
 
 const TIPO_LABELS = {
   maquina_parada:        "Máquina parada",
@@ -181,7 +178,7 @@ function ConfigModal({ onClose, linhas }) {
   const [msg,      setMsg]      = useState("");
 
   const carregarConfigs = useCallback(() => {
-    fetch(`${API_BASE}/api/alertas/config`)
+    apiFetch(`/api/alertas/config`)
       .then(r => r.json())
       .then(setConfigs)
       .catch(() => {});
@@ -194,9 +191,9 @@ function ConfigModal({ onClose, linhas }) {
     try {
       const method = editando.id ? "PUT" : "POST";
       const url    = editando.id
-        ? `${API_BASE}/api/alertas/config/${editando.id}`
-        : `${API_BASE}/api/alertas/config`;
-      await fetch(url, {
+        ? `/api/alertas/config/${editando.id}`
+        : `/api/alertas/config`;
+      await apiFetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(editando),
@@ -212,12 +209,12 @@ function ConfigModal({ onClose, linhas }) {
 
   async function excluir(id) {
     if (!window.confirm("Excluir esta regra?")) return;
-    await fetch(`${API_BASE}/api/alertas/config/${id}`, { method: "DELETE" });
+    await apiFetch(`/api/alertas/config/${id}`, { method: "DELETE" });
     carregarConfigs();
   }
 
   async function toggleAtivo(cfg) {
-    await fetch(`${API_BASE}/api/alertas/config/${cfg.id}/toggle?ativo=${!cfg.ativo}`, { method: "PATCH" });
+    await apiFetch(`/api/alertas/config/${cfg.id}/toggle?ativo=${!cfg.ativo}`, { method: "PATCH" });
     carregarConfigs();
   }
 
@@ -357,7 +354,7 @@ export default function Alertas() {
   // WebSocket
   useEffect(() => {
     function conectar() {
-      const ws = new WebSocket(`${WS_BASE}/api/alertas/ws`);
+      const ws = new WebSocket(wsUrl("/api/alertas/ws"));
       wsRef.current = ws;
 
       ws.onopen  = () => setWsStatus("ok");
@@ -377,7 +374,7 @@ export default function Alertas() {
 
   // Linhas para filtro e modal
   useEffect(() => {
-    fetch(`${API_BASE}/api/lines`)
+    apiFetch(`/api/lines`)
       .then(r => r.json())
       .then(data => setLinhas(data.map(l => ({ id: l.id, nome: l.nome }))))
       .catch(() => {});
@@ -385,7 +382,7 @@ export default function Alertas() {
 
   // Ações
   async function reconhecer(id, nome) {
-    await fetch(`${API_BASE}/api/alertas/${id}/reconhecer`, {
+    await apiFetch(`/api/alertas/${id}/reconhecer`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ reconhecido_por: nome }),
@@ -393,7 +390,7 @@ export default function Alertas() {
   }
 
   async function resolver(id, txt) {
-    await fetch(`${API_BASE}/api/alertas/${id}/resolver`, {
+    await apiFetch(`/api/alertas/${id}/resolver`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ resolucao: txt || null }),

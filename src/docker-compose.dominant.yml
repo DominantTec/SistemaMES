@@ -1,0 +1,200 @@
+## Instância dedicada para a apresentação Dominant (Extrusora Bausano) — 2026-09-02.
+## Mesma imagem/código do docker-compose.yml principal; só nomes de container,
+## portas de host e .env são diferentes, pra rodar em paralelo com a instância de
+## dev sem colidir. Banco 100% vazio (sem os outros pilotos) e branding próprio.
+## Ver plano em C:\Users\bruno\.claude\plans\snoopy-watching-plum.md.
+services:
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: mssql-server-dominant
+    ports:
+      - 14331:1433
+    environment:
+      - ACCEPT_EULA=Y
+      - MSSQL_SA_PASSWORD=${DB_PASSWORD}
+      - TZ=America/Sao_Paulo
+    volumes:
+      - mssql-data-dominant:/var/opt/mssql
+      - ../init.sql:/scripts/init.sql:ro
+      - ../entrypoint.sh:/usr/src/entrypoint.sh:ro
+    env_file:
+      - .env.dominant
+    entrypoint: ["/bin/bash", "/usr/src/entrypoint.sh"]
+    networks:
+      - network1
+    healthcheck:
+      test: ["CMD-SHELL", "[ -f /var/opt/mssql/.init-done ] && bash -c '</dev/tcp/localhost/1433' || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 120s
+
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    container_name: pcp-timescaledb-dominant
+    ports:
+      - 55533:5432
+    environment:
+      - POSTGRES_USER=${TS_DB_USER}
+      - POSTGRES_PASSWORD=${TS_DB_PASSWORD}
+      - POSTGRES_DB=${TS_DB_NAME}
+      - TZ=America/Sao_Paulo
+    volumes:
+      - timescale-data-dominant:/var/lib/postgresql/data
+    env_file:
+      - .env.dominant
+    networks:
+      - network1
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${TS_DB_USER} -d ${TS_DB_NAME}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  # --- COLETOR (serviço independente, ../coletor): fala Modbus com os CLPs e expõe
+  # REST + WebSocket (+ MQTT/histórico opcionais). Não conhece o MES.
+  coletor:
+    build:
+      network: host
+      context: ../coletor
+    container_name: pcp-coletor-dominant
+    ports:
+      - "8101:8100"
+    environment:
+      - TZ=America/Sao_Paulo
+      - COLETOR_ADMIN_KEY=${COLETOR_ADMIN_KEY}
+      - COLETOR_READ_KEY=${COLETOR_READ_KEY:-}
+      - COLETOR_SITE=${COLETOR_SITE:-default}
+      # Opcionais — deixe vazio para desligar:
+      - COLETOR_HISTORY_DSN=${COLETOR_HISTORY_DSN:-}
+      - COLETOR_MQTT_HOST=${COLETOR_MQTT_HOST:-}
+      - COLETOR_MQTT_USERNAME=${COLETOR_MQTT_USERNAME:-}
+      - COLETOR_MQTT_PASSWORD=${COLETOR_MQTT_PASSWORD:-}
+    restart: unless-stopped
+    # Os mocks de CLP (virtualizacao/*) rodam no HOST, não em container. Sem isto,
+    # host.docker.internal não resolve fora do Docker Desktop (ex.: Linux/CI).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - coletor-data-dominant:/data
+    networks:
+      - network1
+
+  # --- ADAPTADOR MES <-> COLETOR (src/monitoramento): mantém a config do coletor igual ao
+  # cadastro do MES, grava a telemetria em tb_log_registrador e leva meta/turno ao CLP.
+  monitoramento:
+    build:
+      network: host
+      context: ./monitoramento
+      dockerfile: Dockerfile
+    container_name: pcp-monitoramento-dominant
+    environment:
+      - TZ=America/Sao_Paulo
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - TS_DB_HOST=${TS_DB_HOST}
+      - TS_DB_PORT=${TS_DB_PORT}
+      - TS_DB_USER=${TS_DB_USER}
+      - TS_DB_PASSWORD=${TS_DB_PASSWORD}
+      - TS_DB_NAME=${TS_DB_NAME}
+      - IHMS=${IHMS}
+      - COLETOR_URL=http://coletor:8100
+      - COLETOR_ADMIN_KEY=${COLETOR_ADMIN_KEY}
+    restart: unless-stopped
+    env_file:
+      - .env.dominant
+    depends_on:
+      mssql:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+      coletor:
+        condition: service_healthy
+    command: python -m main
+    networks:
+      - network1
+
+  api:
+    build:
+      network: host
+      context: .
+      dockerfile: ./api/Dockerfile
+    container_name: pcp-api-dominant
+    ports:
+      - "8002:8000"
+    env_file:
+      - .env.dominant
+    environment:
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - TS_DB_HOST=${TS_DB_HOST}
+      - TS_DB_PORT=${TS_DB_PORT}
+      - TS_DB_USER=${TS_DB_USER}
+      - TS_DB_PASSWORD=${TS_DB_PASSWORD}
+      - TS_DB_NAME=${TS_DB_NAME}
+      - TZ=America/Sao_Paulo
+      - MODULES=${MODULES:-base}
+      - AUTH_SECRET_KEY=${AUTH_SECRET_KEY}
+    depends_on:
+      mssql:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    command: sh -c "alembic upgrade head && uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    volumes:
+      - ./:/app
+    networks:
+      - network1
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE: http://localhost:8002
+    container_name: pcp-frontend-dominant
+    ports:
+      - "3001:80"
+    environment:
+      - BRANDING_NOME=${BRANDING_NOME:-PCP Monitor}
+      - BRANDING_ICONE=${BRANDING_ICONE:-📈}
+      - BRANDING_LOGO=${BRANDING_LOGO:-}
+      - BRANDING_FAVICON=${BRANDING_FAVICON:-}
+      - BRANDING_COR_BRAND=${BRANDING_COR_BRAND:-}
+      - BRANDING_COR_ACENTO=${BRANDING_COR_ACENTO:-}
+      - BRANDING_FONTE_DISPLAY=${BRANDING_FONTE_DISPLAY:-}
+      - BRANDING_FONTE_MONO=${BRANDING_FONTE_MONO:-}
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - network1
+
+networks:
+  # Rede própria (não a docker-host-bridge externa/compartilhada com a instância
+  # de dev) — as duas stacks têm serviços com o mesmo nome (mssql, api...); numa
+  # network compartilhada o DNS interno resolvia "mssql" pro container errado
+  # (SA login falhava com a senha certa). host.docker.internal continua
+  # funcionando aqui via extra_hosts, independente da network.
+  network1:
+    driver: bridge
+
+volumes:
+  coletor-data-dominant:
+  mssql-data-dominant:
+  timescale-data-dominant:

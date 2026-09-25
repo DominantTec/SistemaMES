@@ -1,0 +1,105 @@
+# PCP 2.0 — stack sobre o banco UNIFICADO (PostgreSQL + TimescaleDB). Sem SQL Server.
+#
+#   cp .env.v2.example .env.v2   # ajuste as senhas
+#   docker compose -p pcp-v2 -f docker-compose.v2.yml --env-file .env.v2 up -d --build
+#
+# Projeto/volumes/portas próprios: não interfere no dev antigo (docker-compose.yml) nem na Dominant.
+# API em :8021, front em :3010, coletor em :8110, Postgres em :55710 (evite 55385-55484: reservado no Windows).
+services:
+  pg:
+    image: timescale/timescaledb:latest-pg16
+    container_name: pcp-v2-pg
+    ports: ["${PG_HOST_PORT:-55710}:5432"]
+    environment:
+      POSTGRES_USER: ${PG_USER}
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+      POSTGRES_DB: ${PG_NAME}
+      TZ: America/Sao_Paulo
+    volumes: [pg-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER} -d ${PG_NAME}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+
+  coletor:
+    build: { network: host, context: ../coletor }
+    container_name: pcp-v2-coletor
+    ports: ["${COLETOR_HOST_PORT:-8110}:8100"]
+    environment:
+      TZ: America/Sao_Paulo
+      COLETOR_ADMIN_KEY: ${COLETOR_ADMIN_KEY}
+      COLETOR_READ_KEY: ${COLETOR_READ_KEY:-}
+      COLETOR_SITE: ${COLETOR_SITE:-default}
+      COLETOR_HISTORY_DSN: ${COLETOR_HISTORY_DSN:-}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: [coletor-data:/data]
+    restart: unless-stopped
+
+  api:
+    build: { network: host, context: ., dockerfile: ./api/Dockerfile }
+    container_name: pcp-v2-api
+    ports: ["${API_HOST_PORT:-8021}:8000"]
+    environment:
+      TZ: America/Sao_Paulo
+      DB_BACKEND: postgres
+      PG_HOST: pg
+      PG_PORT: 5432
+      PG_NAME: ${PG_NAME}
+      PG_USER: ${PG_USER}
+      PG_PASSWORD: ${PG_PASSWORD}
+      MODULES: ${MODULES:-base,op,os,alertas,cadastros,estoque,comercial,suprimentos,pcp,ia,financeiro,qualidade,ativos,pessoas,integracoes,fiscal,relatorios}
+      AUTH_SECRET_KEY: ${AUTH_SECRET_KEY}
+      SIMULADOR_ENABLED: "false"
+      COLETOR_URL: http://coletor:8100
+      COLETOR_ADMIN_KEY: ${COLETOR_ADMIN_KEY}
+      TWIN_DEMO_COMANDOS: ${TWIN_DEMO_COMANDOS:-true}
+    depends_on:
+      pg: { condition: service_healthy }
+    # Alembic PG é o dono do schema (idempotente). Sem --reload: é o modo "produto".
+    command: sh -c "alembic -c alembic_pg.ini upgrade head && uvicorn api.main:app --host 0.0.0.0 --port 8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+
+  monitoramento:
+    build: { network: host, context: ./monitoramento, dockerfile: Dockerfile }
+    container_name: pcp-v2-monitoramento
+    environment:
+      TZ: America/Sao_Paulo
+      DB_BACKEND: postgres
+      PG_HOST: pg
+      PG_PORT: 5432
+      PG_NAME: ${PG_NAME}
+      PG_USER: ${PG_USER}
+      PG_PASSWORD: ${PG_PASSWORD}
+      IHMS: ${IHMS:-*}
+      COLETOR_URL: http://coletor:8100
+      COLETOR_ADMIN_KEY: ${COLETOR_ADMIN_KEY}
+    depends_on:
+      api: { condition: service_healthy }
+      coletor: { condition: service_started }
+    restart: unless-stopped
+    command: python -m main
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE: http://localhost:${API_HOST_PORT:-8021}
+    container_name: pcp-v2-frontend
+    ports: ["${FRONT_HOST_PORT:-3010}:80"]
+    environment:
+      BRANDING_NOME: ${BRANDING_NOME:-PCP 2.0}
+      BRANDING_ICONE: ${BRANDING_ICONE:-📈}
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pg-data:
+  coletor-data:

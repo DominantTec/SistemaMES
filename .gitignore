@@ -38,3 +38,10 @@ dist-ssr/
 *.njsproj
 *.sln
 *.sw?.env.local
+.env.v2
+
+# segredos por instancia
+.env.dominant
+.env.*
+!.env.example
+!.env.v2.example

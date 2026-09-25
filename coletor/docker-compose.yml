@@ -1,0 +1,29 @@
+# Coletor sozinho — não depende de nada do MES. Para subir:
+#   COLETOR_ADMIN_KEY=troque-isto docker compose up -d --build
+services:
+  coletor:
+    build: .
+    container_name: coletor
+    restart: unless-stopped
+    ports:
+      - "8100:8100"
+    environment:
+      - COLETOR_ADMIN_KEY=${COLETOR_ADMIN_KEY:-}
+      - COLETOR_READ_KEY=${COLETOR_READ_KEY:-}
+      - COLETOR_CORS_ORIGINS=${COLETOR_CORS_ORIGINS:-*}
+      - COLETOR_SEED_FILE=${COLETOR_SEED_FILE:-}
+      - COLETOR_HISTORY_DSN=${COLETOR_HISTORY_DSN:-}
+      - COLETOR_HISTORY_RETENTION_DAYS=${COLETOR_HISTORY_RETENTION_DAYS:-}
+      - COLETOR_MQTT_HOST=${COLETOR_MQTT_HOST:-}
+      - COLETOR_MQTT_USERNAME=${COLETOR_MQTT_USERNAME:-}
+      - COLETOR_MQTT_PASSWORD=${COLETOR_MQTT_PASSWORD:-}
+      - COLETOR_SITE=${COLETOR_SITE:-default}
+    # Mocks/CLPs no host: use host.docker.internal como host do dispositivo.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - coletor-data:/data
+      # - ./examples/bausano.yaml:/seed.yaml:ro   # e COLETOR_SEED_FILE=/seed.yaml
+
+volumes:
+  coletor-data:

@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useModule } from "../context/ModulesContext";
+import { useAuth } from "../context/AuthContext";
 
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip,
@@ -7,10 +7,8 @@ import {
 } from "recharts";
 import ExcelJS from "exceljs";
 
+import { apiFetch } from "../services/api";
 import "./historico.css";
-
-const DEFAULT_API = `http://${window.location.hostname}:8000`;
-const API_BASE = import.meta.env.VITE_API_BASE || DEFAULT_API;
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -643,7 +641,8 @@ function OrdensTable({ ordens }) {
 }
 
 function LinhaTab({ linhas, inicio, fim, defaultLinhaId }) {
-  const hasOp = useModule("op");
+  const { temPermissao } = useAuth();
+  const hasOp = temPermissao("ordens:ver");
   const [selectedId, setSelectedId]     = useState(() => defaultLinhaId ? String(defaultLinhaId) : "");
   const [turnoOpts, setTurnoOpts]       = useState([]);
   const [selectedTurno, setSelectedTurno] = useState("");
@@ -659,7 +658,7 @@ function LinhaTab({ linhas, inicio, fim, defaultLinhaId }) {
   // Busca turnos disponíveis ao selecionar a linha
   useEffect(() => {
     if (!selectedId) { setTurnoOpts([]); setSelectedTurno(""); return; }
-    fetch(`${API_BASE}/api/config/lines/${selectedId}/turnos/historico?limit=60`)
+    apiFetch(`/api/config/lines/${selectedId}/turnos/historico?limit=60`)
       .then((r) => r.json())
       .then((list) => {
         // Mostra apenas turnos finalizados ou em_andamento (com dados reais)
@@ -681,7 +680,7 @@ function LinhaTab({ linhas, inicio, fim, defaultLinhaId }) {
     if (!selectedId) return;
     setLoading(true); setError(null); setData(null);
     const turnoParam = selectedTurno ? `&turno_id=${selectedTurno}` : "";
-    fetch(`${API_BASE}/api/historico/linha/${selectedId}?data_inicio=${encode(inicio)}&data_fim=${encode(fim)}${turnoParam}`)
+    apiFetch(`/api/historico/linha/${selectedId}?data_inicio=${encode(inicio)}&data_fim=${encode(fim)}${turnoParam}`)
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((d) => { setData(d); setLoading(false); })
       .catch((e) => { setError(String(e)); setLoading(false); });
@@ -802,7 +801,7 @@ function MaquinaTab({ linhas, inicio, fim }) {
   function analisar() {
     if (!selectedMaqId) return;
     setLoading(true); setError(null); setData(null);
-    fetch(`${API_BASE}/api/historico/maquina/${selectedMaqId}?data_inicio=${encode(inicio)}&data_fim=${encode(fim)}`)
+    apiFetch(`/api/historico/maquina/${selectedMaqId}?data_inicio=${encode(inicio)}&data_fim=${encode(fim)}`)
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((d) => { setData(d); setLoading(false); })
       .catch((e) => { setError(String(e)); setLoading(false); });
@@ -907,7 +906,8 @@ function MaquinaTab({ linhas, inicio, fim }) {
 // ─── Tab 0: Por Turno (driven by header selection) ──────────────────────────
 
 function TurnoTab({ selectedTurno, selectedLinhaId }) {
-  const hasOp = useModule("op");
+  const { temPermissao } = useAuth();
+  const hasOp = temPermissao("ordens:ver");
   const [data,    setData]    = useState(null);
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState(null);
@@ -918,7 +918,7 @@ function TurnoTab({ selectedTurno, selectedLinhaId }) {
     const df = selectedTurno.dt_real_fim   || selectedTurno.dt_fim || new Date().toISOString();
     if (!di) { setData(null); return; }
     setLoading(true); setData(null); setError(null);
-    fetch(`${API_BASE}/api/historico/linha/${selectedLinhaId}?data_inicio=${encode(di)}&data_fim=${encode(df)}&turno_id=${selectedTurno.id_ocorrencia}`)
+    apiFetch(`/api/historico/linha/${selectedLinhaId}?data_inicio=${encode(di)}&data_fim=${encode(df)}&turno_id=${selectedTurno.id_ocorrencia}`)
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((d)  => { setData(d);   setLoading(false); })
       .catch((e) => { setError(String(e)); setLoading(false); });
@@ -1052,7 +1052,8 @@ function TurnoTab({ selectedTurno, selectedLinhaId }) {
 }
 
 function TurnoExcelBtn({ data, turno }) {
-  const hasOp = useModule("op");
+  const { temPermissao } = useAuth();
+  const hasOp = temPermissao("ordens:ver");
   const [exp, setExp] = useState(false);
   const [err, setErr] = useState(null);
   async function go() {
@@ -1892,7 +1893,8 @@ async function exportarExcel(fabricaData, funil, inicio, fim, turno, hasOp = tru
 // ─── Quick Excel button (async wrapper) ──────────────────────────────────────
 
 function QuickExcelBtn({ fabricaData, funil, inicio, fim }) {
-  const hasOp = useModule("op");
+  const { temPermissao } = useAuth();
+  const hasOp = temPermissao("ordens:ver");
   const [exp, setExp] = useState(false);
   const [err, setErr] = useState(null);
   async function go() {
@@ -1915,7 +1917,8 @@ function QuickExcelBtn({ fabricaData, funil, inicio, fim }) {
 // ─── Aba Relatório ───────────────────────────────────────────────────────────
 
 function RelatorioTab({ fabricaData, funil, inicio, fim, onBuscar, loading }) {
-  const hasOp = useModule("op");
+  const { temPermissao } = useAuth();
+  const hasOp = temPermissao("ordens:ver");
   const [exporting, setExporting] = useState(false);
 
   async function handleExcel() {
@@ -2096,7 +2099,7 @@ function ManutencaoTab({ selLinhaId, inicio, fim }) {
   useEffect(() => {
     if (!selLinhaId) return;
     setLoading(true);
-    fetch(`${API_BASE}/api/manutencao?linha_id=${selLinhaId}&limite=500`)
+    apiFetch(`/api/manutencao?linha_id=${selLinhaId}&limite=500`)
       .then(r => r.json())
       .then(d => { setOsList(Array.isArray(d) ? d : []); setLoading(false); setFetched(true); })
       .catch(() => { setLoading(false); setFetched(true); });
@@ -2239,8 +2242,9 @@ const TABS = [
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
 export default function Historico() {
-  const hasOp = useModule("op");
-  const hasOs = useModule("os");
+  const { temPermissao } = useAuth();
+  const hasOp = temPermissao("ordens:ver");
+  const hasOs = temPermissao("manutencao:ver");
 
   const visibleTabs = TABS.filter(t =>
     !(t.key === "manutencao" && !hasOs)
@@ -2265,7 +2269,7 @@ export default function Historico() {
 
   // Carrega linhas ao montar
   useEffect(() => {
-    fetch(`${API_BASE}/api/config/lines`)
+    apiFetch(`/api/config/lines`)
       .then((r) => r.json())
       .then((data) => {
         const list = data || [];
@@ -2278,7 +2282,7 @@ export default function Historico() {
   // Carrega turnos quando a linha muda
   useEffect(() => {
     if (!selLinhaId) { setTurnoOpts([]); setSelectedTurno(null); return; }
-    fetch(`${API_BASE}/api/config/lines/${selLinhaId}/turnos/historico?limit=40`)
+    apiFetch(`/api/config/lines/${selLinhaId}/turnos/historico?limit=40`)
       .then((r) => r.json())
       .then((list) => {
         const opts = (list || []).filter((t) => t.status !== "agendado");
@@ -2307,10 +2311,10 @@ export default function Historico() {
     const df = selectedTurno.dt_real_fim   || selectedTurno.dt_fim || new Date().toISOString();
     setLoading(true); setError(null); setFabricaData(null); setFunil(null);
     Promise.all([
-      fetch(`${API_BASE}/api/historico?data_inicio=${encode(di)}&data_fim=${encode(df)}`)
+      apiFetch(`/api/historico?data_inicio=${encode(di)}&data_fim=${encode(df)}`)
         .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }),
       hasOp
-        ? fetch(`${API_BASE}/api/historico/ordens?data_inicio=${encode(di)}&data_fim=${encode(df)}`)
+        ? apiFetch(`/api/historico/ordens?data_inicio=${encode(di)}&data_fim=${encode(df)}`)
             .then((r) => r.ok ? r.json() : null)
         : Promise.resolve(null),
     ])

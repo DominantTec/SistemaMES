@@ -1,10 +1,7 @@
 import { useEffect, useRef, useState, memo } from "react";
 import { Link } from "react-router-dom";
+import { apiFetch, wsUrl } from "../services/api";
 import "./overview.css";
-
-const DEFAULT_API = `http://${window.location.hostname}:8000`;
-const API_BASE = import.meta.env.VITE_API_BASE || DEFAULT_API;
-const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 const STATUS_CONFIG = {
   produzindo:               { color: "#16a34a", bg: "#dcfce7", label: "Produzindo" },
@@ -150,14 +147,14 @@ export default function Overview() {
   useEffect(() => {
     aliveRef.current = true;
 
-    fetch(`${API_BASE}/api/overview`)
+    apiFetch("/api/overview")
       .then((r) => r.json())
       .then(setData)
       .catch((e) => setError(String(e)));
 
     const connect = () => {
       if (!aliveRef.current) return;
-      const ws = new WebSocket(`${WS_BASE}/api/overview/ws`);
+      const ws = new WebSocket(wsUrl("/api/overview/ws"));
       wsRef.current = ws;
       ws.onopen  = () => { retryRef.current = 0; };
       ws.onmessage = (ev) => { try { setData(JSON.parse(ev.data)); } catch {} };

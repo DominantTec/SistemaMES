@@ -19,8 +19,9 @@ Execute:
 import os
 import time
 import random
+from datetime import datetime
 from logger import logger
-from database import get_connection_db
+from database import get_connection_db, get_connection_ts
 
 # ─── Feature flags ────────────────────────────────────────────────────────────
 
@@ -227,31 +228,25 @@ class MachineState:
         self._ciclos_manutencao_delay    = 0    # ciclos restantes até revelar motivo de manutenção
         self._op_id_atual                = None  # detecta troca de OP
 
-    def load_from_db(self, conn_db):
-        """Restaura contadores de produção do último registro gravado."""
+    def load_from_db(self, conn_ts):
+        """Restaura contadores de produção do último snapshot gravado (telemetria no Timescale)."""
         try:
-            cursor = conn_db.cursor()
-            cursor.execute(f"""
-                SELECT TOP 1 dt_created_at FROM tb_log_registrador
-                WHERE id_ihm = {self.id_ihm} ORDER BY dt_created_at DESC
-            """)
-            row = cursor.fetchone()
-            if not row:
-                return
-            cursor.execute(f"""
-                SELECT nu_valor_bruto FROM tb_log_registrador
-                WHERE id_ihm = {self.id_ihm} AND dt_created_at = '{row[0]}'
-                ORDER BY id_log_registrador ASC
-            """)
-            vals = [int(r[0]) for r in cursor.fetchall()]
+            with conn_ts.cursor() as cur:
+                cur.execute("SELECT max(dt_created_at) FROM tb_log_registrador WHERE id_ihm = %s",
+                            (self.id_ihm,))
+                ultimo = cur.fetchone()[0]
+                if ultimo is None:
+                    return
+                cur.execute("SELECT nu_valor_bruto FROM tb_log_registrador "
+                            "WHERE id_ihm = %s AND dt_created_at = %s ORDER BY id_registrador ASC",
+                            (self.id_ihm, ultimo))
+                vals = [int(r[0]) for r in cur.fetchall()]
             if len(vals) != 10:
                 return
             # posições: 0=operador, 1=status(ignorado), 2=motivo, 3=produzido,
             #           4=reprovado, 5=total, 6=manutentor, 7=engenheiro,
             #           8=meta(ignorado), 9=modelo
-            self.operador, _, self.motivo_parada, \
-            self.produzido, self.reprovado, self.total_produzido, \
-            self.manutentor, self.engenheiro, _, self.modelo = vals
+            self.operador, _, self.motivo_parada,             self.produzido, self.reprovado, self.total_produzido,             self.manutentor, self.engenheiro, _, self.modelo = vals
             self.prev_values = vals[:]
         except Exception as e:
             logger.warning(f"IHM {self.id_ihm}: falha ao restaurar estado: {e}")
@@ -270,12 +265,9 @@ class MachineState:
             self.modelo,
         ]
 
-    def build_insert_str(self) -> str:
-        parts = [
-            f"({self.id_ihm}, {reg_id}, {val})"
-            for reg_id, val in zip(self.reg_ids, self.current_values())
-        ]
-        return ", ".join(parts)
+    def linhas(self, dt) -> list:
+        return [(self.id_ihm, reg_id, val, dt)
+                for reg_id, val in zip(self.reg_ids, self.current_values())]
 
     # ── Tick principal ─────────────────────────────────────────────────────────
 
@@ -496,7 +488,7 @@ def _stage_of(id_ihm: int) -> int:
     return 0
 
 
-def load_machine(id_ihm: int, conn_db) -> MachineState:
+def load_machine(id_ihm: int, conn_db, conn_ts) -> MachineState:
     cursor = conn_db.cursor()
 
     cursor.execute(f"SELECT id_registrador FROM tb_registrador WHERE id_ihm = {id_ihm} ORDER BY id_registrador ASC")
@@ -527,69 +519,63 @@ def load_machine(id_ihm: int, conn_db) -> MachineState:
         engenheiros    = engenheiros,
         modelos        = modelos,
     )
-    machine.load_from_db(conn_db)
+    machine.load_from_db(conn_ts)
     logger.info(f"IHM {id_ihm} carregada: etapa {machine.stage_num}, operador={op['nome']}")
     return machine
 
 
 # ─── Persistência ──────────────────────────────────────────────────────────────
 
-def insert_if_changed(machine: MachineState, conn_db):
+def insert_if_changed(machine: MachineState, conn_ts):
+    """Grava o snapshot da máquina em tb_log_registrador (Timescale) se algo mudou.
+    Devolve a conexão — None se a gravação falhou (o chamador reconecta)."""
     curr = machine.current_values()
     if curr == machine.prev_values:
-        return conn_db
-
-    insert_sql = f"""
-        INSERT INTO tb_log_registrador (id_ihm, id_registrador, nu_valor_bruto)
-        VALUES {machine.build_insert_str()}
-    """
+        return conn_ts
+    dt_created_at = datetime.now().replace(microsecond=0)
     try:
-        cursor = conn_db.cursor()
-        cursor.execute(insert_sql)
-        conn_db.commit()
+        with conn_ts.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO tb_log_registrador (id_ihm, id_registrador, nu_valor_bruto, dt_created_at) "
+                "VALUES (%s, %s, %s, %s)", machine.linhas(dt_created_at))
         machine.prev_values = curr[:]
         logger.info(
             f"IHM {machine.id_ihm} (etapa {machine.stage_num}): "
             f"status={machine.status} prod={machine.produzido} reprov={machine.reprovado}"
         )
+        return conn_ts
     except Exception as e:
         logger.error(f"IHM {machine.id_ihm}: erro ao inserir: {e}")
         try:
-            conn_db.rollback()
+            conn_ts.close()
         except Exception:
             pass
-        try:
-            conn_db.close()
-        except Exception:
-            pass
-        conn_db = _reconectar()
-
-    return conn_db
-
-
-def _reconectar(max_tentativas: int = 10):
-    for tentativa in range(1, max_tentativas + 1):
-        try:
-            conn = get_connection_db()
-            logger.info(f"Reconectado ao banco (tentativa {tentativa}).")
-            return conn
-        except Exception as e:
-            espera = min(5 * tentativa, 60)
-            logger.warning(f"Falha ao reconectar ({tentativa}): {e}. Aguardando {espera}s…")
-            time.sleep(espera)
-    logger.error("Não foi possível reconectar.")
-    return None
+        return None
 
 
 # ─── Entry point ───────────────────────────────────────────────────────────────
 
+
+
+def _conectar_ts():
+    """Telemetria é o destino do simulador — sem ela não há o que simular; espera voltar."""
+    while True:
+        conn = get_connection_ts()
+        if conn is not None:
+            return conn
+        logger.warning("Telemetria indisponível; nova tentativa em 5s…")
+        time.sleep(5)
+
+
 def main():
+    conn_ts = _conectar_ts()
+
     while True:
         conn_db = None
         try:
             conn_db = get_connection_db()
 
-            machines = [load_machine(id_ihm, conn_db) for id_ihm in GHOST_IHM_IDS]
+            machines = [load_machine(id_ihm, conn_db, conn_ts) for id_ihm in GHOST_IHM_IDS]
             modo = "com OPs (rastreamento de peças)" if HAS_OP else "livre (sem OPs)"
             logger.info(f"Simulador iniciado — {len(machines)} operadores, ciclo {CYCLE_SECONDS}s, modo {modo}.")
 
@@ -625,9 +611,9 @@ def main():
                     except Exception as e:
                         logger.error(f"IHM {machine.id_ihm}: erro no tick: {e}")
 
-                    conn_db = insert_if_changed(machine, conn_db)
-                    if conn_db is None:
-                        raise RuntimeError("Sem conexão após insert.")
+                    conn_ts = insert_if_changed(machine, conn_ts)
+                    if conn_ts is None:
+                        conn_ts = _conectar_ts()
 
                 time.sleep(CYCLE_SECONDS)
 
@@ -643,6 +629,12 @@ def main():
                     conn_db.close()
                 except Exception:
                     pass
+
+    if conn_ts:
+        try:
+            conn_ts.close()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

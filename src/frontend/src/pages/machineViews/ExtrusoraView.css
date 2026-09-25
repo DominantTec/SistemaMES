@@ -1,0 +1,232 @@
+/* Tela específica do tipo de máquina "Extrusora" (linha de painel composto de alumínio) */
+
+.ev-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ── faixa da ordem vinda do PCP ──────────────────────────────────────────── */
+/* Destacada de propósito: é a confirmação visual de que a meta do turno chegou
+   até o CLP e está sendo perseguida pela máquina. */
+.ev-ordem {
+  background: linear-gradient(135deg, #1e40af, #2563eb);
+  color: white;
+  border-radius: 10px;
+  padding: 16px 20px;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
+}
+.ev-ordem-fim {
+  background: linear-gradient(135deg, #15803d, #16a34a);
+  box-shadow: 0 2px 8px rgba(22, 163, 74, 0.25);
+}
+.ev-ordem-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ev-ordem-tag {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+}
+.ev-ordem-turno {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.85;
+  background: rgba(255, 255, 255, 0.16);
+  padding: 4px 11px;
+  border-radius: 20px;
+}
+.ev-ordem-bar {
+  height: 9px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.22);
+  margin-top: 12px;
+  overflow: hidden;
+}
+.ev-ordem-fill {
+  height: 100%;
+  border-radius: 5px;
+  background: white;
+  transition: width 0.4s ease;
+}
+.ev-ordem-nums {
+  display: flex;
+  gap: 22px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  font-size: 12px;
+  opacity: 0.92;
+}
+.ev-ordem-nums b {
+  font-size: 16px;
+  font-weight: 700;
+  margin-right: 3px;
+}
+.ev-ordem-pct {
+  margin-left: auto;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+/* ── faixa de estado + macros ─────────────────────────────────────────────── */
+.ev-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  background: white;
+  border-radius: 10px;
+  padding: 16px 20px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.ev-status-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ev-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  padding: 7px 14px;
+  border-radius: 20px;
+}
+.ev-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.ev-status-dot-pulse {
+  animation: ev-pulse 1.4s ease-in-out infinite;
+}
+@keyframes ev-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.4; transform: scale(1.25); }
+}
+.ev-tag {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border: 1.5px solid #0891b2;
+  color: #0891b2;
+  border-radius: 20px;
+}
+
+.ev-macros {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+}
+.ev-macro {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ev-macro-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: #6b7280;
+}
+.ev-macro-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: #111827;
+  font-variant-numeric: tabular-nums;
+}
+.ev-macro-value small {
+  font-size: 12px;
+  font-weight: 500;
+  color: #6b7280;
+}
+
+/* ── cards ────────────────────────────────────────────────────────────────── */
+.ev-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+.ev-card {
+  background: white;
+  border-radius: 10px;
+  padding: 14px 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.ev-card-destaque {
+  box-shadow: 0 2px 8px rgba(8, 145, 178, 0.18);
+}
+.ev-card-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: #6b7280;
+  margin-bottom: 6px;
+}
+.ev-card-value {
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.ev-card-unit {
+  font-size: 12px;
+  font-weight: 500;
+  color: #6b7280;
+}
+
+/* ── perfil do canhão ─────────────────────────────────────────────────────── */
+.ev-zonas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 8px;
+  padding: 4px 0;
+}
+.ev-zona {
+  border: 1.5px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 9px 6px;
+  text-align: center;
+  position: relative;
+}
+/* verde = zona dentro da tolerância; só com TODAS verdes a linha entra em produção */
+.ev-zona-ok {
+  border-color: #16a34a;
+  background: #f0fdf4;
+}
+.ev-zona-tidey {
+  border-style: dashed;
+}
+.ev-zona-n {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: #6b7280;
+}
+.ev-zona-pv {
+  font-size: 19px;
+  font-weight: 700;
+  color: #111827;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.ev-zona-sp {
+  font-size: 10px;
+  color: #9ca3af;
+  font-variant-numeric: tabular-nums;
+}
+
+.ev-vazio {
+  padding: 40px 0;
+  text-align: center;
+  color: #9ca3af;
+  font-size: 13px;
+}

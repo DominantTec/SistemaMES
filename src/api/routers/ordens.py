@@ -1,9 +1,11 @@
 import asyncio
 import json
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
+from api.services.auth import autenticar_websocket, usuario_atual
+from api.modules.permissions import exige_permissao
 from api.services.queries import (
     get_all_ordens,
     proximo_numero_op,
@@ -20,6 +22,13 @@ from api.services.queries import (
 
 router = APIRouter(prefix="/api/ordens", tags=["ordens"])
 
+# Auth em cada rota HTTP, não no router: dependência no router também tentaria
+# resolver contra a rota @router.websocket abaixo, e HTTPBearer (usado por
+# usuario_atual) não sabe lidar com WebSocket — toda conexão caía com 500 antes do
+# handler rodar, e a tela de ordens nunca recebia updates (só refresh manual
+# "funcionava" via HTTP). O WS já se autentica sozinho via autenticar_websocket().
+_auth = [Depends(usuario_atual)]
+
 
 class CreateOrdemBody(BaseModel):
     numero_op: str
@@ -35,23 +44,23 @@ class UpdateStatusBody(BaseModel):
     status: str  # 'fila' | 'em_producao' | 'finalizado' | 'cancelado'
 
 
-@router.get("")
+@router.get("", dependencies=_auth)
 def list_ordens():
     return get_all_ordens()
 
 
-@router.get("/proximo-numero")
+@router.get("/proximo-numero", dependencies=_auth)
 def next_number():
     return {"numero": proximo_numero_op()}
 
 
-@router.get("/preview-metas")
+@router.get("/preview-metas", dependencies=_auth)
 def preview_metas(linha_id: int, quantidade: int, peca_id: int = None):
     """Retorna a distribuição de metas por turno para uma OP a ser criada."""
     return calcular_metas_op(linha_id, quantidade, peca_id)
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(exige_permissao("ordens:gerenciar"))])
 def create_ordem_endpoint(body: CreateOrdemBody):
     id_ordem = create_ordem(
         body.numero_op, body.linha_id, body.peca,
@@ -62,7 +71,7 @@ def create_ordem_endpoint(body: CreateOrdemBody):
     return {"id": id_ordem, "ok": True}
 
 
-@router.patch("/{ordem_id}/status")
+@router.patch("/{ordem_id}/status", dependencies=[Depends(exige_permissao("ordens:gerenciar"))])
 def update_status(ordem_id: int, body: UpdateStatusBody):
     if body.status not in STATUSES_VALIDOS:
         raise HTTPException(status_code=400, detail=f"Status inválido: {body.status}")
@@ -74,7 +83,7 @@ def update_status(ordem_id: int, body: UpdateStatusBody):
         raise HTTPException(status_code=404, detail=str(e))
 
 
-@router.delete("/{ordem_id}")
+@router.delete("/{ordem_id}", dependencies=[Depends(exige_permissao("ordens:gerenciar"))])
 def delete_ordem_endpoint(ordem_id: int):
     return delete_ordem(ordem_id)
 
@@ -85,7 +94,7 @@ class DistribuicaoEntry(BaseModel):
     percentual: float
 
 
-@router.get("/{ordem_id}/fluxo")
+@router.get("/{ordem_id}/fluxo", dependencies=_auth)
 def get_fluxo(ordem_id: int):
     """Retorna os dados do fluxograma de produção de uma OP."""
     result = get_op_fluxo(ordem_id)
@@ -94,7 +103,7 @@ def get_fluxo(ordem_id: int):
     return result
 
 
-@router.put("/{ordem_id}/distribuicao")
+@router.put("/{ordem_id}/distribuicao", dependencies=[Depends(exige_permissao("ordens:gerenciar"))])
 def save_distribuicao(ordem_id: int, body: list[DistribuicaoEntry]):
     """Salva a distribuição de produção entre máquinas do mesmo tipo para uma OP."""
     save_op_distribuicao(ordem_id, [e.model_dump() for e in body])
@@ -103,6 +112,9 @@ def save_distribuicao(ordem_id: int, body: list[DistribuicaoEntry]):
 
 @router.websocket("/ws")
 async def ordens_ws(websocket: WebSocket):
+    if await autenticar_websocket(websocket) is None:
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     try:
         while True:

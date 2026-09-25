@@ -1,9 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { useModule } from "../context/ModulesContext";
+import { useAuth } from "../context/AuthContext";
+import { apiFetch } from "../services/api";
 import "./Configuracoes.css";
-
-const DEFAULT_API = `http://${window.location.hostname}:8000`;
-const API_BASE = import.meta.env.VITE_API_BASE || DEFAULT_API;
 
 const DIAS_SEMANA = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
 const DIAS_SHORT  = { "Segunda": "Seg", "Terça": "Ter", "Quarta": "Qua", "Quinta": "Qui", "Sexta": "Sex", "Sábado": "Sáb", "Domingo": "Dom" };
@@ -23,7 +21,7 @@ function ControleTurno() {
   const [actionMsg, setActionMsg] = useState("");
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/config/lines`)
+    apiFetch(`/api/config/lines`)
       .then((r) => r.json())
       .then((data) => { setLinhas(data); if (data.length > 0) setSelectedId(data[0].id); })
       .catch(() => {});
@@ -32,7 +30,7 @@ function ControleTurno() {
   function fetchTurnos(lineId) {
     if (!lineId) return;
     setLoading(true);
-    fetch(`${API_BASE}/api/config/lines/${lineId}/turnos/proximos`)
+    apiFetch(`/api/config/lines/${lineId}/turnos/proximos`)
       .then((r) => r.json())
       .then((data) => { setTurnos(data); setLoading(false); })
       .catch(() => setLoading(false));
@@ -42,7 +40,7 @@ function ControleTurno() {
 
   async function handleAction(id, acao) {
     setActionMsg("");
-    const res = await fetch(`${API_BASE}/api/config/turnos/${id}/${acao}`, { method: "POST" });
+    const res = await apiFetch(`/api/config/turnos/${id}/${acao}`, { method: "POST" });
     const body = await res.json().catch(() => ({}));
     if (res.ok) {
       setActionMsg(acao === "iniciar" ? "Turno iniciado!" : "Turno finalizado!");
@@ -152,7 +150,7 @@ function GestaoTurnos() {
   const [vinculMsg,   setVinculMsg]   = useState("");
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/config/lines`)
+    apiFetch(`/api/config/lines`)
       .then((r) => r.json())
       .then((data) => { setLinhas(data); if (data.length > 0) setSelectedId(data[0].id); })
       .catch(() => {});
@@ -162,7 +160,7 @@ function GestaoTurnos() {
     if (!selectedId) return;
     setLoading(true);
     setExpandedIdx(null);
-    fetch(`${API_BASE}/api/config/lines/${selectedId}/turnos`)
+    apiFetch(`/api/config/lines/${selectedId}/turnos`)
       .then((r) => r.json())
       .then((data) => setTurnos(data.turnos ?? []))
       .catch(() => {})
@@ -190,14 +188,14 @@ function GestaoTurnos() {
     const ids = (t.linha_ids && t.linha_ids.length > 0) ? t.linha_ids : [selectedId];
     setVinculMsg("Salvando...");
     try {
-      const res = await fetch(`${API_BASE}/api/config/turno-modelos/${idModelo}/linhas`, {
+      const res = await apiFetch(`/api/config/turno-modelos/${idModelo}/linhas`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ linha_ids: ids }),
       });
       if (res.ok) {
         setVinculMsg("Vínculos salvos!");
-        const data = await fetch(`${API_BASE}/api/config/lines/${selectedId}/turnos`).then((r) => r.json());
+        const data = await apiFetch(`/api/config/lines/${selectedId}/turnos`).then((r) => r.json());
         setTurnos(data.turnos ?? []);
         setTimeout(() => { setVinculMsg(""); setExpandedIdx(null); }, 1800);
       } else {
@@ -224,7 +222,7 @@ function GestaoTurnos() {
         ...t,
         linha_ids: (t.linha_ids && t.linha_ids.length > 0) ? t.linha_ids : [selectedId],
       }));
-      const res = await fetch(`${API_BASE}/api/config/lines/${selectedId}/turnos`, {
+      const res = await apiFetch(`/api/config/lines/${selectedId}/turnos`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -232,7 +230,7 @@ function GestaoTurnos() {
       if (res.ok) {
         setSavedMsg("Turnos salvos com sucesso!");
         // Recarrega para obter id_modelos atualizados
-        const data = await fetch(`${API_BASE}/api/config/lines/${selectedId}/turnos`).then((r) => r.json());
+        const data = await apiFetch(`/api/config/lines/${selectedId}/turnos`).then((r) => r.json());
         setTurnos(data.turnos ?? []);
       } else {
         setSavedMsg("Erro ao salvar.");
@@ -401,7 +399,8 @@ function GestaoTurnos() {
 
 /* ── Seção: Peças e Roteiros ─────────────────────────────── */
 function GestaoPecas() {
-  const hasOp = useModule("op");
+  const { temPermissao } = useAuth();
+  const hasOp = temPermissao("ordens:ver");
 
   const [linhas, setLinhas]             = useState([]);
   const [selectedLinha, setSelectedLinha] = useState(null);
@@ -419,13 +418,19 @@ function GestaoPecas() {
   const [loading, setLoading]           = useState(false);
   // mapa id_ihm -> tipo_maquina local (para edição inline)
   const [tiposMaquinas, setTiposMaquinas] = useState({});
+  // catálogo de tipos (Fase 6) — alimenta o <select>, não é mais texto livre
+  const [tiposCatalogo, setTiposCatalogo] = useState([]);
   // mapa id_ihm -> meta_manual local (visível apenas no módulo base)
   const [metasManuais, setMetasManuais] = useState({});
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/config/lines`)
+    apiFetch(`/api/config/lines`)
       .then(r => r.json())
       .then(data => { setLinhas(data); if (data.length > 0) setSelectedLinha(data[0].id); })
+      .catch(() => {});
+    apiFetch(`/api/config/tipos-maquina`)
+      .then(r => r.json())
+      .then(setTiposCatalogo)
       .catch(() => {});
   }, []);
 
@@ -434,8 +439,8 @@ function GestaoPecas() {
     setLoading(true);
     setSelectedPeca(null);
     Promise.all([
-      fetch(`${API_BASE}/api/config/lines/${selectedLinha}/pecas`).then(r => r.json()),
-      fetch(`${API_BASE}/api/config/lines/${selectedLinha}/machines`).then(r => r.json()),
+      apiFetch(`/api/config/lines/${selectedLinha}/pecas`).then(r => r.json()),
+      apiFetch(`/api/config/lines/${selectedLinha}/machines`).then(r => r.json()),
     ])
       .then(([p, m]) => {
         setPecas(p);
@@ -458,14 +463,10 @@ function GestaoPecas() {
       .finally(() => setLoading(false));
   }, [selectedLinha]);
 
-  function handleTipoChange(id_ihm, valor) {
+  async function handleTipoSelect(id_ihm, valor) {
     setTiposMaquinas(prev => ({ ...prev, [id_ihm]: valor }));
-  }
-
-  async function handleTipoBlur(id_ihm, valor) {
-    // salva silenciosamente ao sair do campo
     try {
-      await fetch(`${API_BASE}/api/config/machines/${id_ihm}/tipo`, {
+      await apiFetch(`/api/config/machines/${id_ihm}/tipo`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tipo: valor }),
@@ -481,7 +482,7 @@ function GestaoPecas() {
 
   async function handleMetaManualBlur(id_ihm, valor) {
     try {
-      await fetch(`${API_BASE}/api/config/machines/${id_ihm}/meta-manual`, {
+      await apiFetch(`/api/config/machines/${id_ihm}/meta-manual`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ meta: Number(valor) || 0 }),
@@ -491,7 +492,7 @@ function GestaoPecas() {
 
   async function handleMetaPecaBlur(peca_id, valor) {
     try {
-      await fetch(`${API_BASE}/api/config/pecas/${peca_id}/meta`, {
+      await apiFetch(`/api/config/pecas/${peca_id}/meta`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ meta: Number(valor) || 0 }),
@@ -510,7 +511,7 @@ function GestaoPecas() {
     if (!novaNome.trim() || !selectedLinha) return;
     setAddingPeca(true); setAddMsg("");
     try {
-      const res = await fetch(`${API_BASE}/api/config/lines/${selectedLinha}/pecas`, {
+      const res = await apiFetch(`/api/config/lines/${selectedLinha}/pecas`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ nome: novaNome.trim() }),
@@ -536,7 +537,7 @@ function GestaoPecas() {
 
   async function handleDeletePeca(pecaId) {
     if (!window.confirm("Excluir esta peça e seu roteiro?")) return;
-    await fetch(`${API_BASE}/api/config/pecas/${pecaId}`, { method: "DELETE" });
+    await apiFetch(`/api/config/pecas/${pecaId}`, { method: "DELETE" });
     setPecas(prev => prev.filter(p => p.id !== pecaId));
     if (selectedPeca === pecaId) setSelectedPeca(null);
   }
@@ -546,7 +547,7 @@ function GestaoPecas() {
     setSaving(true); setSavedMsg("");
     try {
       const steps = rota.map(m => ({ id_ihm: m.id_ihm, producao_teorica: m.producao_teorica ?? 0 }));
-      const res = await fetch(`${API_BASE}/api/config/pecas/${selectedPeca}/rota`, {
+      const res = await apiFetch(`/api/config/pecas/${selectedPeca}/rota`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ steps }),
@@ -704,14 +705,17 @@ function GestaoPecas() {
                   <span className="cfg-rota-ordem">{idx + 1}</span>
                   <span className="cfg-rota-nome">{m.nome}</span>
                   <div className="cfg-rota-tipo">
-                    <input
+                    <select
                       className="cfg-rota-tipo-input"
-                      placeholder="Tipo (ex: Pintura)"
                       value={tiposMaquinas[m.id_ihm] ?? ""}
-                      onChange={e => handleTipoChange(m.id_ihm, e.target.value)}
-                      onBlur={e => handleTipoBlur(m.id_ihm, e.target.value)}
+                      onChange={e => handleTipoSelect(m.id_ihm, e.target.value)}
                       title="Tipo da máquina — máquinas com o mesmo tipo são intercambiáveis"
-                    />
+                    >
+                      <option value="">— sem tipo —</option>
+                      {tiposCatalogo.map(t => (
+                        <option key={t.id} value={t.nome}>{t.nome}</option>
+                      ))}
+                    </select>
                   </div>
                   <div className="cfg-rota-prod">
                     <input
@@ -772,6 +776,132 @@ function GestaoPecas() {
 }
 
 /* ── Página principal ────────────────────────────────────── */
+/* ── Seção: Tipos de Máquina (Fase 6) ────────────────────── */
+function GestaoTiposMaquina() {
+  const { temPermissao } = useAuth();
+  const podeGerenciar = temPermissao("config:gerenciar");
+
+  const [tipos, setTipos]         = useState([]);
+  const [editandoId, setEditandoId] = useState(null);
+  const [nome, setNome]           = useState("");
+  const [descricao, setDescricao] = useState("");
+  const [erro, setErro]           = useState("");
+  const [enviando, setEnviando]   = useState(false);
+
+  function carregar() {
+    apiFetch("/api/config/tipos-maquina")
+      .then(r => r.json())
+      .then(setTipos)
+      .catch(() => {});
+  }
+
+  useEffect(carregar, []);
+
+  function iniciarEdicao(t) {
+    setEditandoId(t.id);
+    setNome(t.nome);
+    setDescricao(t.descricao);
+    setErro("");
+  }
+
+  function cancelarEdicao() {
+    setEditandoId(null);
+    setNome("");
+    setDescricao("");
+    setErro("");
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setErro("");
+    setEnviando(true);
+    try {
+      const url = editandoId ? `/api/config/tipos-maquina/${editandoId}` : "/api/config/tipos-maquina";
+      const res = await apiFetch(url, {
+        method: editandoId ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nome, descricao }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "Não foi possível salvar o tipo.");
+      }
+      cancelarEdicao();
+      carregar();
+    } catch (err) {
+      setErro(err.message);
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  async function handleExcluir(t) {
+    if (!window.confirm(`Excluir o tipo "${t.nome}"?`)) return;
+    setErro("");
+    try {
+      const res = await apiFetch(`/api/config/tipos-maquina/${t.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "Não foi possível excluir o tipo.");
+      }
+      carregar();
+    } catch (err) {
+      setErro(err.message);
+    }
+  }
+
+  return (
+    <div className="cfg-tipos-root">
+      <table className="cfg-tipos-table">
+        <thead>
+          <tr>
+            <th>Nome</th>
+            <th>Descrição</th>
+            {podeGerenciar && <th></th>}
+          </tr>
+        </thead>
+        <tbody>
+          {tipos.map(t => (
+            <tr key={t.id}>
+              <td>{t.nome}</td>
+              <td>{t.descricao}</td>
+              {podeGerenciar && (
+                <td className="cfg-tipos-acoes">
+                  <button type="button" onClick={() => iniciarEdicao(t)}>editar</button>
+                  <button type="button" onClick={() => handleExcluir(t)}>excluir</button>
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {podeGerenciar && (
+        <form className="cfg-tipos-form" onSubmit={handleSubmit}>
+          <h3>{editandoId ? "Editar tipo" : "Novo tipo"}</h3>
+          <label>
+            Nome
+            <input value={nome} onChange={e => setNome(e.target.value)} required />
+          </label>
+          <label>
+            Descrição
+            <input value={descricao} onChange={e => setDescricao(e.target.value)} />
+          </label>
+          {erro && <div className="cfg-tipos-erro">{erro}</div>}
+          <div className="cfg-tipos-form-btns">
+            <button type="submit" disabled={enviando}>
+              {enviando ? "Aguarde..." : editandoId ? "Salvar" : "Criar tipo"}
+            </button>
+            {editandoId && (
+              <button type="button" onClick={cancelarEdicao}>Cancelar</button>
+            )}
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 export default function Configuracoes() {
   const [tab, setTab] = useState("controle");
 
@@ -803,12 +933,19 @@ export default function Configuracoes() {
         >
           Peças e Roteiros
         </button>
+        <button
+          className={`cfg-tab${tab === "tipos" ? " cfg-tab--active" : ""}`}
+          onClick={() => setTab("tipos")}
+        >
+          Tipos de Máquina
+        </button>
       </div>
 
       <div className="cfg-card">
         {tab === "controle" && <ControleTurno />}
         {tab === "turnos"   && <GestaoTurnos />}
         {tab === "pecas"    && <GestaoPecas />}
+        {tab === "tipos"    && <GestaoTiposMaquina />}
       </div>
     </div>
   );

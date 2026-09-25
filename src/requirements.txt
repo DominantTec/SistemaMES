@@ -3,3 +3,10 @@ fastapi
 uvicorn[standard]
 sqlalchemy
 pyodbc
+psycopg[binary]
+alembic
+PyJWT
+bcrypt
+sqlglot
+anthropic
+openpyxl

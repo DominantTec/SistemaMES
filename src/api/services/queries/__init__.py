@@ -7,8 +7,6 @@
 # que importam de `api.services.queries`.
 
 from api.services.queries._core import (  # noqa: F401
-    # ── Schema ────────────────────────────────────────────────────────────
-    ensure_ordens_table,
     # ── Linhas ────────────────────────────────────────────────────────────
     get_lines_df,
     get_line_detail,
@@ -18,8 +16,18 @@ from api.services.queries._core import (  # noqa: F401
     # ── Máquinas ──────────────────────────────────────────────────────────
     get_all_machines,
     update_machine_tipo,
+    TipoMaquinaInvalidoError,
+    TipoMaquinaEmUsoError,
+    listar_tipos_maquina,
+    criar_tipo_maquina,
+    atualizar_tipo_maquina,
+    excluir_tipo_maquina,
     get_machine_timeline,
     get_machine_detail,
+    get_bausano_periodo,
+    get_bausano_zona_curva,
+    get_bausano_zonas_config,
+    set_bausano_zona_config,
     get_machine_config_data,
     update_machine_config,
     set_meta_manual_ihm,

@@ -6,13 +6,16 @@
   --muted: #6b7280;
   --line: #e5e7eb;
   --brand: #1f6feb;
+  --brand-accent: #1f6feb;
   --active: #f7c948;
+  --font-display: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 *{ box-sizing: border-box; }
 body{
   margin: 0;
-  font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+  font-family: var(--font-display);
   background: var(--bg);
   color: var(--text);
 }

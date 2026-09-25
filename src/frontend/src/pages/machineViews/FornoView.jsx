@@ -1,5 +1,5 @@
 import {
-  ComposedChart, Bar, Scatter, XAxis, YAxis, CartesianGrid, Tooltip,
+  ComposedChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, ReferenceLine, ReferenceArea, Legend,
 } from "recharts";
 import "./FornoView.css";
@@ -191,78 +191,17 @@ function Balanca({ atual }) {
   );
 }
 
-// ── curva de aquecimento ──────────────────────────────────────────────────────
+// ── curva do ensaio: temperatura × tempo + peso da amostra ────────────────────
+//
+// Um gráfico só, no formato TGA (termogravimetria): tempo no eixo X, temperatura no
+// eixo Y ESQUERDO (câmara + amostra) e o peso da amostra numa curva verde descendente
+// no eixo Y DIREITO — a "linha que passa no meio" enquanto o forno aquece e o betume
+// queima. Os dois eixos são escalas diferentes de propósito (°C e g); para o leitor
+// nunca confundir qual curva usa qual escala, o eixo direito é pintado de VERDE (a cor
+// do peso) e a massa ganha área preenchida, enquanto o esquerdo fica neutro com as duas
+// linhas de temperatura. É a convenção clássica de curva de perda ao fogo.
 
-// Pontos desenhados à mão: o <Scatter> do recharts tira o raio do ZAxis, não de uma prop,
-// então dois Scatter num mesmo gráfico saem do mesmo tamanho e o de cima apaga o de baixo.
-// A câmara é o disco maior; a amostra é o disco menor por cima, com anel da cor do fundo
-// para se destacar onde as duas coincidem (que é quase o ensaio inteiro).
-const PontoCamara = ({ cx, cy }) =>
-  cx == null || cy == null ? null : <circle cx={cx} cy={cy} r={4.5} fill="#ea580c" />;
-
-const PontoAmostra = ({ cx, cy }) =>
-  cx == null || cy == null ? null : (
-    <circle cx={cx} cy={cy} r={2.2} fill="#0891b2" stroke="#ffffff" strokeWidth={1} />
-  );
-
-// Anotações sobre o eixo do tempo. Repetidas nos dois painéis (só um deles rotula, para o
-// texto não sair duplicado) — é o que costura os dois plots num gráfico só.
-const Faixa = ({ combustao, yAxisId, comLabel }) =>
-  combustao && combustao.fim > combustao.inicio ? (
-    <ReferenceArea
-      yAxisId={yAxisId} x1={combustao.inicio} x2={combustao.fim}
-      fill={ETAPAS[2].cor} fillOpacity={0.08} stroke="none"
-      label={comLabel ? {
-        value: `◀ Combustão · ${mmss(combustao.fim - combustao.inicio)} ▶`,
-        position: "insideTop", fontSize: 10, fill: ETAPAS[2].cor,
-      } : undefined}
-    />
-  ) : null;
-
-const Ventoinhas = ({ ventos, yAxisId, comLabel }) => (
-  <>
-    {ventos.map((t, i) => (
-      <ReferenceLine
-        key={`v${i}`} yAxisId={yAxisId} x={t}
-        stroke="#6b7280" strokeDasharray="3 3" strokeOpacity={0.8}
-        label={comLabel ? {
-          value: "❋ ventoinha", position: "insideBottomLeft",
-          fontSize: 10, fill: "#6b7280",
-        } : undefined}
-      />
-    ))}
-  </>
-);
-
-const TooltipPeso = ({ active, payload }) => {
-  if (!active || !payload?.length) return null;
-  const d = payload[0].payload;
-  return (
-    <div className="fv-chart-tooltip">
-      <div className="fv-tt-x">{mmss(d.t)} de ensaio</div>
-      <div className="fv-tt-massa">{fmt(d.queimado, 2)} g queimados</div>
-      <div className="fv-tt-pot">restam {fmt(d.peso, 2)} g na balança</div>
-    </div>
-  );
-};
-
-const TooltipTemp = ({ active, payload }) => {
-  if (!active || !payload?.length) return null;
-  const d = payload[0].payload;
-  return (
-    <div className="fv-chart-tooltip">
-      <div className="fv-tt-x">{mmss(d.t)} de ensaio</div>
-      <div className="fv-tt-camara">câmara {fmt(d.camara, 1)} °C</div>
-      <div className="fv-tt-amostra">amostra {fmt(d.amostra, 1)} °C</div>
-      <div className="fv-tt-pot">{fmt(d.potencia, 0)} W</div>
-    </div>
-  );
-};
-
-// Reamostra a curva para ~48 instantes. A API entrega até 400 pontos: cabem numa linha,
-// mas não em barras (a ~700px sairiam barras de 1,7px, um bloco chapado) nem em pontos
-// legíveis. Barra e ponto saem da MESMA amostra — cada instante tem uma barra e um ponto.
-const MAX_AMOSTRAS = 48;
+const MAX_AMOSTRAS = 160;
 
 function reamostrar(curva, alvo = MAX_AMOSTRAS) {
   if (curva.length <= alvo) return curva;
@@ -270,39 +209,53 @@ function reamostrar(curva, alvo = MAX_AMOSTRAS) {
   return Array.from({ length: alvo }, (_, i) => curva[Math.round(i * passo)]);
 }
 
-// Dois painéis empilhados sobre o MESMO eixo de tempo, em vez de um plot com dois eixos Y.
-// Peso (g) e temperatura (°C) não têm escala comum: sobrepostos, o alinhamento entre as
-// duas escalas seria arbitrário e o gráfico inventaria uma correlação que não está no dado.
-// Empilhados, cada grandeza tem seu eixo honesto e o tempo continua compartilhado — a
-// queima ainda se lê na vertical, e as anotações atravessam os dois painéis.
+// Um único tooltip para as três séries no mesmo instante de tempo.
+const TooltipCombinado = ({ active, payload }) => {
+  if (!active || !payload?.length) return null;
+  const d = payload[0].payload;
+  return (
+    <div className="fv-chart-tooltip">
+      <div className="fv-tt-x">{mmss(d.t)} de ensaio</div>
+      <div className="fv-tt-camara">câmara {fmt(d.camara, 1)} °C</div>
+      <div className="fv-tt-amostra">amostra {fmt(d.amostra, 1)} °C</div>
+      <div className="fv-tt-massa">peso {fmt(d.peso, 1)} g</div>
+      {d.potencia != null && <div className="fv-tt-pot">{fmt(d.potencia, 0)} W</div>}
+    </div>
+  );
+};
+
 function CurvaEnsaio({ curva, setpoint, etapas, ventoinhaOn, pesoInicial }) {
   if (!curva?.length) {
     return <div className="fv-chart-empty">Inicie o ensaio no twin 3D para ver a curva.</div>;
   }
 
-  const pesos = curva.map((p) => p.peso).filter((v) => v != null);
-  const p0 = pesoInicial ?? (pesos.length ? Math.max(...pesos) : null);
-
-  // A barra mede o betume JÁ QUEIMADO (0 -> ~35 g), não o peso restante. Comprimento de
-  // barra só é honesto a partir do zero, e o peso restante não tem zero útil: numa base
-  // truncada em 465 g uma perda de 7% pareceria perda total, e numa base 0..500 g a queima
-  // sumiria. Invertida, a medida ganha zero real — e é o próprio resultado do ensaio.
-  const amostras = reamostrar(curva).map((p) => ({
-    ...p,
-    queimado: p0 != null && p.peso != null ? Math.max(0, Number((p0 - p.peso).toFixed(2))) : null,
-  }));
-
-  const tMax = amostras[amostras.length - 1]?.t ?? 0;
+  const amostras = reamostrar(curva);
+  const last = amostras.length - 1;
+  const tMax = amostras[last]?.t ?? 0;
   const dominioT = [0, tMax || "dataMax"];
-  const eixoY = { width: 46 };
-  const margem = { top: 8, right: 16, left: 4 };
 
-  // Anotações. A combustão NÃO é a etapa 2 sozinha: o mock passa para o patamar ainda
-  // queimando e só declara a etapa 4 quando o betume esgota (mock_clp_forno.py, "FIM DO
-  // ENSAIO"). A faixa vai então do início da queima até o ensaio concluir — enquanto não
-  // concluiu, ainda está queimando e a faixa segue até o fim dos dados. As marcas da
-  // ventoinha vêm da API (detectadas antes do downsample). Tudo em tinta neutra ou na cor
-  // da própria etapa: são eventos, não séries.
+  // Eixo direito (peso): a queda é de só ~8% (500 -> ~460 g). Numa base 0..500 g a curva
+  // ficaria colada no topo e a queima sumiria; então o eixo dá zoom na faixa REAL dos
+  // dados, arredondada a 10 g. Os ticks (…,470,480,490,500) deixam a escala explícita —
+  // é um recorte, não um exagero.
+  const pesos = amostras.map((p) => p.peso).filter((v) => v != null);
+  const pMax = pesoInicial ?? (pesos.length ? Math.max(...pesos) : 500);
+  const pMin = pesos.length ? Math.min(...pesos) : pMax;
+  const pLo = Math.max(0, Math.floor((pMin - 5) / 10) * 10);
+  const pHi = Math.ceil(pMax / 10) * 10;
+  const dominioP = pHi > pLo ? [pLo, pHi] : [0, pMax || 500];
+
+  // Só o último ponto de cada série recebe um marcador — são os "3 pontos" que fixam o
+  // valor atual da câmara, da amostra e do peso. Os demais ficam como linha limpa.
+  const pontoAtual = (cor) => (props) =>
+    props.index === last && props.cx != null && props.cy != null ? (
+      <circle key={props.key} cx={props.cx} cy={props.cy} r={4.5}
+              fill={cor} stroke="#ffffff" strokeWidth={1.5} />
+    ) : null;
+
+  // Anotações de contexto. A combustão vai do início da queima até o ensaio concluir
+  // (o mock entra no patamar ainda queimando); enquanto não concluiu, segue até o fim
+  // dos dados. As marcas da ventoinha vêm da API já detectadas antes do downsample.
   const eQueima = (etapas || []).find((e) => e.etapa === 2);
   const eConcl  = (etapas || []).find((e) => e.etapa === 4);
   const combustao = eQueima
@@ -311,62 +264,71 @@ function CurvaEnsaio({ curva, setpoint, etapas, ventoinhaOn, pesoInicial }) {
   const ventos = (ventoinhaOn || []).filter((t) => t >= 0 && t <= tMax);
 
   return (
-    <div className="fv-chart-stack">
-      {/* Painel 1 — peso: só barras, saindo do zero */}
-      <div className="fv-chart-panel">
-        <div className="fv-chart-cap" style={{ color: "#16a34a" }}>Betume queimado (g)</div>
-        <ResponsiveContainer width="100%" height={148}>
-          <ComposedChart data={amostras} syncId="fv-ensaio" margin={{ ...margem, bottom: 0 }}>
-            <CartesianGrid stroke="#f3f4f6" vertical={false} />
-            <XAxis dataKey="t" type="number" domain={dominioT} tick={false}
-                   axisLine={false} tickLine={false} height={0} />
-            <YAxis yAxisId="peso" {...eixoY} domain={[0, "auto"]}
-                   tick={{ fontSize: 11, fill: "#9ca3af" }} axisLine={false} tickLine={false}
-                   tickFormatter={(v) => fmt(v, 0)} />
-            <Tooltip content={<TooltipPeso />} cursor={{ fill: "#11182708" }} />
-            <Faixa combustao={combustao} yAxisId="peso" comLabel />
-            <Ventoinhas ventos={ventos} yAxisId="peso" />
-            <Bar yAxisId="peso" dataKey="queimado" name="betume queimado (g)"
-                 fill="#16a34a" radius={[4, 4, 0, 0]} maxBarSize={11} isAnimationActive={false} />
-          </ComposedChart>
-        </ResponsiveContainer>
-      </div>
+    <div className="fv-chart-single">
+      <ResponsiveContainer width="100%" height={360}>
+        <ComposedChart data={amostras} margin={{ top: 16, right: 12, left: 8, bottom: 28 }}>
+          <CartesianGrid stroke="#f3f4f6" vertical={false} />
 
-      {/* Painel 2 — temperatura: só pontos, sem nenhuma linha ligando.
-          Câmara com ponto maior e amostra menor por cima: as duas curvas quase coincidem
-          (a amostra segue a câmara com ~15 s de atraso num ensaio de ~55 min), então com
-          pontos do mesmo tamanho a de cima apagaria a de baixo. */}
-      <div className="fv-chart-panel">
-        <div className="fv-chart-cap" style={{ color: "#ea580c" }}>Temperatura (°C)</div>
-        <ResponsiveContainer width="100%" height={214}>
-          <ComposedChart data={amostras} syncId="fv-ensaio" margin={{ ...margem, bottom: 24 }}>
-            <CartesianGrid stroke="#f3f4f6" vertical={false} />
-            <XAxis dataKey="t" type="number" domain={dominioT}
-                   tick={{ fontSize: 11, fill: "#9ca3af" }}
-                   axisLine={false} tickLine={false} tickFormatter={mmss}
-                   label={{ value: "Tempo de ensaio (mm:ss)", position: "insideBottom",
-                            offset: -14, fontSize: 11, fill: "#6b7280" }} />
-            <YAxis yAxisId="temp" {...eixoY} domain={[0, "auto"]}
-                   tick={{ fontSize: 11, fill: "#9ca3af" }} axisLine={false} tickLine={false} />
-            <Tooltip content={<TooltipTemp />} cursor={{ stroke: "#d1d5db", strokeWidth: 1 }} />
-            <Legend verticalAlign="top" align="right" height={22}
-                    wrapperStyle={{ fontSize: 11 }} />
-            <Faixa combustao={combustao} yAxisId="temp" />
-            <Ventoinhas ventos={ventos} yAxisId="temp" comLabel />
-            {setpoint > 0 && (
-              <ReferenceLine
-                yAxisId="temp" y={setpoint} stroke="#dc2626" strokeDasharray="5 4"
-                label={{ value: `setpoint ${fmt(setpoint, 0)} °C`, position: "insideBottomRight",
-                         fontSize: 10, fill: "#dc2626" }}
-              />
-            )}
-            <Scatter yAxisId="temp" dataKey="camara" name="câmara (°C)"
-                     fill="#ea580c" shape={<PontoCamara />} isAnimationActive={false} />
-            <Scatter yAxisId="temp" dataKey="amostra" name="amostra (°C)"
-                     fill="#0891b2" shape={<PontoAmostra />} isAnimationActive={false} />
-          </ComposedChart>
-        </ResponsiveContainer>
-      </div>
+          <XAxis dataKey="t" type="number" domain={dominioT}
+                 tick={{ fontSize: 11, fill: "#9ca3af" }} tickFormatter={mmss}
+                 axisLine={{ stroke: "#e5e7eb" }} tickLine={false}
+                 label={{ value: "Tempo de ensaio (mm:ss)", position: "insideBottom",
+                          offset: -16, fontSize: 11, fill: "#6b7280" }} />
+
+          {/* Y esquerdo — temperatura (neutro: serve às duas linhas de °C) */}
+          <YAxis yAxisId="temp" width={48} domain={[0, "auto"]}
+                 tick={{ fontSize: 11, fill: "#9ca3af" }} axisLine={false} tickLine={false}
+                 label={{ value: "Temperatura (°C)", angle: -90, position: "insideLeft",
+                          offset: 16, fontSize: 11, fill: "#6b7280",
+                          style: { textAnchor: "middle" } }} />
+
+          {/* Y direito — peso da amostra (verde: amarrado à curva de massa) */}
+          <YAxis yAxisId="peso" orientation="right" width={54} domain={dominioP}
+                 tick={{ fontSize: 11, fill: "#16a34a" }} tickFormatter={(v) => fmt(v, 0)}
+                 axisLine={{ stroke: "#16a34a" }} tickLine={{ stroke: "#16a34a" }}
+                 label={{ value: "Peso da amostra (g)", angle: 90, position: "insideRight",
+                          offset: 8, fontSize: 11, fill: "#16a34a",
+                          style: { textAnchor: "middle" } }} />
+
+          <Tooltip content={<TooltipCombinado />} cursor={{ stroke: "#d1d5db", strokeWidth: 1 }} />
+          <Legend verticalAlign="top" align="right" height={26}
+                  iconType="plainline" wrapperStyle={{ fontSize: 12 }} />
+
+          {combustao && combustao.fim > combustao.inicio && (
+            <ReferenceArea yAxisId="temp" x1={combustao.inicio} x2={combustao.fim}
+              fill={ETAPAS[2].cor} fillOpacity={0.07} stroke="none"
+              label={{ value: `◀ Combustão · ${mmss(combustao.fim - combustao.inicio)} ▶`,
+                       position: "insideTop", fontSize: 10, fill: ETAPAS[2].cor }} />
+          )}
+
+          {ventos.map((t, i) => (
+            <ReferenceLine key={`v${i}`} yAxisId="temp" x={t}
+              stroke="#6b7280" strokeDasharray="3 3" strokeOpacity={0.7}
+              label={i === 0 ? { value: "❋ ventoinha", position: "insideBottomLeft",
+                                 fontSize: 10, fill: "#6b7280" } : undefined} />
+          ))}
+
+          {setpoint > 0 && (
+            <ReferenceLine yAxisId="temp" y={setpoint} stroke="#dc2626" strokeDasharray="5 4"
+              label={{ value: `setpoint ${fmt(setpoint, 0)} °C`, position: "insideTopRight",
+                       fontSize: 10, fill: "#dc2626" }} />
+          )}
+
+          {/* Temperatura: câmara (linha grossa) e amostra (linha fina) no mesmo eixo °C. */}
+          <Line yAxisId="temp" dataKey="camara" name="câmara (°C)" type="monotone"
+                stroke="#ea580c" strokeWidth={2.5} dot={pontoAtual("#ea580c")}
+                activeDot={{ r: 5 }} isAnimationActive={false} connectNulls />
+          <Line yAxisId="temp" dataKey="amostra" name="amostra (°C)" type="monotone"
+                stroke="#0891b2" strokeWidth={2} dot={pontoAtual("#0891b2")}
+                activeDot={{ r: 5 }} isAnimationActive={false} connectNulls />
+
+          {/* Peso da amostra: a linha verde que cruza o gráfico (eixo direito, em g).
+              Linha, não área — para não lavar o fundo; é a métrica-destaque do ensaio. */}
+          <Line yAxisId="peso" dataKey="peso" name="peso da amostra (g)" type="monotone"
+                stroke="#16a34a" strokeWidth={3} dot={pontoAtual("#16a34a")}
+                activeDot={{ r: 5 }} isAnimationActive={false} connectNulls />
+        </ComposedChart>
+      </ResponsiveContainer>
     </div>
   );
 }
@@ -427,10 +389,10 @@ export default function FornoView({ data }) {
       {/* Linha do tempo das etapas */}
       <LinhaDoTempo etapas={forno?.etapas} atual={atual} />
 
-      {/* Curva do ensaio: peso e temperatura no mesmo tempo */}
+      {/* Curva do ensaio: temperatura e peso no mesmo eixo de tempo */}
       <div className="md-card">
         <div className="md-card-title">
-          Betume queimado e temperatura × tempo
+          Temperatura e peso da amostra × tempo
           <span className="md-card-title-sub">
             {atual?.concluido ? "ensaio concluído — betume esgotado"
               : atual?.rodando ? "ao vivo" : "último ensaio"}

@@ -1,0 +1,83 @@
+.usuarios-page {
+  max-width: 560px;
+}
+
+.usuarios-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 24px;
+}
+
+.usuarios-table th,
+.usuarios-table td {
+  text-align: left;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.usuarios-table th {
+  background: var(--sidebar-bg);
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.usuarios-form {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 320px;
+}
+
+.usuarios-form h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.usuarios-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.usuarios-form input,
+.usuarios-form select {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 14px;
+}
+
+.usuarios-erro {
+  background: #fee2e2;
+  color: #b91c1c;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.usuarios-form button {
+  background: var(--brand);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 9px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.usuarios-form button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

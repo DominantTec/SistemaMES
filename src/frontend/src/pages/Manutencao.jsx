@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
+import { apiFetch, wsUrl } from "../services/api";
 import "./Manutencao.css";
-
-const DEFAULT_API = `http://${window.location.hostname}:8000`;
-const API_BASE    = import.meta.env.VITE_API_BASE || DEFAULT_API;
-const WS_BASE     = API_BASE.replace(/^http/, "ws");
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 function fmtMin(min) {
@@ -44,7 +41,7 @@ function NovaOSModal({ lines, onClose, onCreated }) {
 
   useEffect(() => {
     if (!form.id_linha) { setMachines([]); return; }
-    fetch(`${API_BASE}/api/lines/${form.id_linha}/detail`)
+    apiFetch(`/api/lines/${form.id_linha}/detail`)
       .then(r => r.json())
       .then(d => setMachines(Array.isArray(d) ? d : d.maquinas || []))
       .catch(() => {});
@@ -77,7 +74,7 @@ function NovaOSModal({ lines, onClose, onCreated }) {
       motivo_abertura: form.motivo_abertura || "Chamado manual",
       manutentor:      form.manutentor,
     };
-    await fetch(`${API_BASE}/api/manutencao`, {
+    await apiFetch(`/api/manutencao`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
@@ -153,7 +150,7 @@ function OSModal({ os, onClose, onAction }) {
   function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
 
   async function doAction(endpoint, body) {
-    await fetch(`${API_BASE}/api/manutencao/${os.id_os}/${endpoint}`, {
+    await apiFetch(`/api/manutencao/${os.id_os}/${endpoint}`, {
       method: "PATCH", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
@@ -374,7 +371,7 @@ export default function Manutencao() {
 
   // Fetch lines for filter / nova OS
   useEffect(() => {
-    fetch(`${API_BASE}/api/lines`)
+    apiFetch(`/api/lines`)
       .then(r => r.json())
       .then(setLines)
       .catch(() => {});
@@ -383,7 +380,7 @@ export default function Manutencao() {
   // WebSocket
   const connect = useCallback(() => {
     if (wsRef.current) { try { wsRef.current.close(); } catch (_) {} }
-    const ws = new WebSocket(`${WS_BASE}/api/manutencao/ws`);
+    const ws = new WebSocket(wsUrl("/api/manutencao/ws"));
     wsRef.current = ws;
 
     ws.onopen  = () => setWsStatus("connected");
@@ -405,8 +402,8 @@ export default function Manutencao() {
 
   // Reload after action (WS will pick it up, but also force-refresh stats)
   function reload() {
-    fetch(`${API_BASE}/api/manutencao/stats`).then(r => r.json()).then(setStats).catch(() => {});
-    fetch(`${API_BASE}/api/manutencao`).then(r => r.json()).then(setOsList).catch(() => {});
+    apiFetch(`/api/manutencao/stats`).then(r => r.json()).then(setStats).catch(() => {});
+    apiFetch(`/api/manutencao`).then(r => r.json()).then(setOsList).catch(() => {});
   }
 
   // Derived lists

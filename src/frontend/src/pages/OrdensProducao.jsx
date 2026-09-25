@@ -8,11 +8,8 @@ import {
   useDroppable,
   useDraggable,
 } from "@dnd-kit/core";
+import { apiFetch, wsUrl } from "../services/api";
 import "./OrdensProducao.css";
-
-const DEFAULT_API = `http://${window.location.hostname}:8000`;
-const API_BASE    = import.meta.env.VITE_API_BASE || DEFAULT_API;
-const WS_BASE     = API_BASE.replace(/^http/, "ws");
 
 const COLUNAS = [
   { id: "fila",        label: "Fila",         color: "#1f6feb" },
@@ -198,7 +195,7 @@ function NovaOPModal({ linhas, onClose, onSave }) {
 
   // Busca próximo número ao abrir
   useEffect(() => {
-    fetch(`${API_BASE}/api/ordens/proximo-numero`)
+    apiFetch(`/api/ordens/proximo-numero`)
       .then((r) => r.json())
       .then((d) => setForm((f) => ({ ...f, numero_op: d.numero })))
       .catch(() => {});
@@ -209,7 +206,7 @@ function NovaOPModal({ linhas, onClose, onSave }) {
     if (!form.linha_id) return;
     setPecas([]);
     setForm((f) => ({ ...f, peca_id: "" }));
-    fetch(`${API_BASE}/api/config/lines/${form.linha_id}/pecas`)
+    apiFetch(`/api/config/lines/${form.linha_id}/pecas`)
       .then((r) => r.json())
       .then((data) => {
         setPecas(data);
@@ -225,7 +222,7 @@ function NovaOPModal({ linhas, onClose, onSave }) {
     if (!form.linha_id || !qtd || qtd <= 0) { setPreview(null); return; }
     previewTimer.current = setTimeout(() => {
       const params = `linha_id=${form.linha_id}&quantidade=${qtd}${form.peca_id ? `&peca_id=${form.peca_id}` : ""}`;
-      fetch(`${API_BASE}/api/ordens/preview-metas?${params}`)
+      apiFetch(`/api/ordens/preview-metas?${params}`)
         .then((r) => r.json())
         .then(setPreview)
         .catch(() => setPreview(null));
@@ -411,7 +408,7 @@ function FluxogramaOP({ op, fluxo, onSave }) {
         });
       });
     });
-    await fetch(`${API_BASE}/api/ordens/${op.id}/distribuicao`, {
+    await apiFetch(`/api/ordens/${op.id}/distribuicao`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(entries),
@@ -681,7 +678,7 @@ function MapaProducao({ ordens }) {
 
     refreshTimerRef.current = setInterval(() => {
       activeIds.forEach(id => {
-        fetch(`${API_BASE}/api/ordens/${id}/fluxo`)
+        apiFetch(`/api/ordens/${id}/fluxo`)
           .then(r => r.json())
           .then(data => setFluxos(prev => ({ ...prev, [id]: data })))
           .catch(() => {});
@@ -702,7 +699,7 @@ function MapaProducao({ ordens }) {
     if (fluxos[op.id] && op.status !== "em_producao") return; // fila: usa cache
     setLoadingId(op.id);
     try {
-      const res = await fetch(`${API_BASE}/api/ordens/${op.id}/fluxo`);
+      const res = await apiFetch(`/api/ordens/${op.id}/fluxo`);
       const data = await res.json();
       setFluxos(prev => ({ ...prev, [op.id]: data }));
     } catch { /* silencia */ }
@@ -711,7 +708,7 @@ function MapaProducao({ ordens }) {
 
   function refreshFluxo(opId) {
     setFluxos(prev => { const n = { ...prev }; delete n[opId]; return n; });
-    fetch(`${API_BASE}/api/ordens/${opId}/fluxo`)
+    apiFetch(`/api/ordens/${opId}/fluxo`)
       .then(r => r.json())
       .then(data => setFluxos(prev => ({ ...prev, [opId]: data })))
       .catch(() => {});
@@ -821,7 +818,7 @@ export default function OrdensProducao() {
   // WebSocket live updates
   useEffect(() => {
     function connect() {
-      const ws = new WebSocket(`${WS_BASE}/api/ordens/ws`);
+      const ws = new WebSocket(wsUrl("/api/ordens/ws"));
       wsRef.current = ws;
       ws.onopen    = () => setWsOk(true);
       ws.onmessage = (e) => {
@@ -838,7 +835,7 @@ export default function OrdensProducao() {
 
   // Busca linhas para o filtro e modal
   useEffect(() => {
-    fetch(`${API_BASE}/api/config/lines`)
+    apiFetch(`/api/config/lines`)
       .then((r) => r.json())
       .then(setLinhas)
       .catch(() => {});
@@ -866,7 +863,7 @@ export default function OrdensProducao() {
       prev.map((o) => (o.id === active.id ? { ...o, status: novoStatus } : o))
     );
 
-    fetch(`${API_BASE}/api/ordens/${active.id}/status`, {
+    apiFetch(`/api/ordens/${active.id}/status`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: novoStatus }),
@@ -890,7 +887,7 @@ export default function OrdensProducao() {
   }
 
   async function handleSaveOP(data) {
-    const res = await fetch(`${API_BASE}/api/ordens`, {
+    const res = await apiFetch(`/api/ordens`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
@@ -905,7 +902,7 @@ export default function OrdensProducao() {
   const handleDelete = useCallback(function handleDelete(id) {
     if (!window.confirm("Excluir esta ordem de produção?")) return;
     setOrdens((prev) => prev.filter((o) => o.id !== id));
-    fetch(`${API_BASE}/api/ordens/${id}`, { method: "DELETE" }).catch(() => {});
+    apiFetch(`/api/ordens/${id}`, { method: "DELETE" }).catch(() => {});
   }, []);
 
   // Filtragem

@@ -100,8 +100,17 @@ Hoje `tipo_maquina` é só um texto (`tx_tipo_maquina NVARCHAR(120)` em `tb_ihm`
 ### Fase 6 — Digital Twin 🟢
 - [ ] Começar em **2D**: esquema/SVG da máquina com pontos animando via telemetria ao vivo
 - [ ] Curva/indicadores em tempo real (reusa `recharts`)
-- [ ] Só depois avaliar 3D (`react-three-fiber` / `three.js`)
-- [ ] O twin funciona igual com dado simulado OU real (por causa do Princípio 2)
+- [x] 3D (`react-three-fiber`) dentro do PCP — piloto **Extrusora Bausano**: peças selecionáveis
+      (foco de câmera, vista explodida, animação de falha), UI mínima, modo apresentação
+      (ver `src/frontend/src/twin/README.md`)
+- [x] Twin **funcional** (2026-09-24): what-if (rotação, temperatura, motores), linha do tempo,
+      recomendação prescritiva, tendência/tempo-até-o-limite, saúde por peça, calibração com o
+      histórico; "aplicar no processo" opt-in via Coletor
+- [ ] Migrar as demais máquinas (Extrusora ACM, Forno Mufla, Tração e Flexão) para o motor de
+      componentes (`twin/machines/<maquina>/manifest.jsx`); os `virtualizacao/*/twin3d/` ficam
+      como legado até lá
+- [ ] O twin funciona igual com dado simulado OU real (por causa do Princípio 2) — falta validar
+      com CLP físico; **defina `TWIN_DEMO_COMANDOS=false` ao plugar hardware**
 
 ### Fase 7 — Plugar o hardware físico 🔵
 - [ ] Conectar a IHM/CLP real da máquina de Tração e Flexão (Modbus, via `monitoramento`)
@@ -110,7 +119,15 @@ Hoje `tipo_maquina` é só um texto (`tx_tipo_maquina NVARCHAR(120)` em `tb_ihm`
 
 ---
 
-## ⚫ Segundo plano — Migração para TimescaleDB (POR ÚLTIMO)
+## ✅ Coletor independente + telemetria só no TimescaleDB (2026-09-24)
+
+A coleta Modbus virou um serviço próprio (`coletor/`: REST + WebSocket, MQTT e histórico opcionais,
+config por API/YAML) e o MES passou a ser cliente dele (`src/monitoramento`, o "adaptador"). A
+telemetria vai **só** para o TimescaleDB (dual-write com o SQL Server desligado). Isto cumpre o
+princípio 2 deste roadmap ("simulação e hardware real compartilham a MESMA interface") e destrava a
+Fase 7: trocar mock por CLP real é mudar `tx_ip_address`/porta no cadastro. Detalhes: `coletor/README.md`.
+
+## ⚫ Segundo plano — Migração para TimescaleDB (CONCLUÍDA — ver acima)
 
 Decisão adiada de propósito para não misturar com a evolução do software. Contexto guardado
 para o futuro:

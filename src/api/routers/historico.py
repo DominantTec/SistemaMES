@@ -1,6 +1,8 @@
 from datetime import datetime
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from api.services.auth import usuario_atual
 
 from api.services.queries import (
     get_historico_data,
@@ -9,7 +11,7 @@ from api.services.queries import (
     get_ordens_funil,
 )
 
-router = APIRouter(prefix="/api/historico", tags=["historico"])
+router = APIRouter(prefix="/api/historico", tags=["historico"], dependencies=[Depends(usuario_atual)])
 
 
 def _parse_dates(data_inicio: str, data_fim: str):

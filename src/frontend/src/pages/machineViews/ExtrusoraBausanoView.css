@@ -1,0 +1,415 @@
+/* Tela específica do tipo de máquina "Extrusora Bausano" (perfil/tubo — 18 zonas, 2/4 motores) */
+
+.eb-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ── abas locais (Tempo Real / Relatório) ─────────────────────────────────── */
+.eb-tabs {
+  display: flex;
+  gap: 6px;
+}
+.eb-tab-btn {
+  font-size: 13px;
+  font-weight: 600;
+  color: #6b7280;
+  background: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 8px 16px;
+  cursor: pointer;
+}
+.eb-tab-btn-sel {
+  color: white;
+  background: #2563eb;
+  border-color: transparent;
+}
+.eb-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ── faixa de estado + macros ─────────────────────────────────────────────── */
+.eb-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  background: white;
+  border-radius: 10px;
+  padding: 16px 20px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.eb-status-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.eb-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  padding: 7px 14px;
+  border-radius: 20px;
+}
+.eb-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.eb-status-dot-pulse {
+  animation: eb-pulse 1.2s ease-in-out infinite;
+}
+@keyframes eb-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.4; transform: scale(1.25); }
+}
+.eb-macros {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+}
+.eb-macro {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.eb-macro-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: #9ca3af;
+}
+.eb-macro-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: #111827;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── cards ────────────────────────────────────────────────────────────────── */
+.eb-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+.eb-card {
+  background: white;
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.eb-card-destaque {
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.16);
+}
+.eb-card-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: #9ca3af;
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+.eb-card-value {
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.eb-card-unit {
+  font-size: 13px;
+  font-weight: 500;
+  color: #6b7280;
+}
+
+/* ── motores ──────────────────────────────────────────────────────────────── */
+.eb-motores {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+.eb-motor {
+  border: 1.5px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 10px;
+  text-align: center;
+}
+.eb-motor-n {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: #6b7280;
+}
+.eb-motor-a {
+  font-size: 22px;
+  font-weight: 700;
+  color: #111827;
+  font-variant-numeric: tabular-nums;
+}
+.eb-motor-a small {
+  font-size: 12px;
+  font-weight: 500;
+  color: #6b7280;
+}
+
+/* ── zonas do canhão ──────────────────────────────────────────────────────── */
+.eb-zonas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+  gap: 8px;
+  padding: 4px 0;
+}
+.eb-zona {
+  font: inherit;
+  border: 1.5px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 8px 5px 7px;
+  text-align: center;
+  position: relative;
+  cursor: pointer;
+  background: white;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.eb-zona:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.10);
+}
+.eb-zona-sel {
+  box-shadow: 0 0 0 2.5px #2563eb, 0 2px 8px rgba(37, 99, 235, 0.25);
+}
+.eb-zona-pulse {
+  animation: eb-zona-pulse-anim 1.1s ease-in-out infinite;
+}
+@keyframes eb-zona-pulse-anim {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.35); }
+  50%      { box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.18); }
+}
+.eb-zona-n {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: #6b7280;
+}
+.eb-zona-gauge {
+  width: 12px;
+  height: 44px;
+  border-radius: 6px;
+  background: #e5e7eb;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+}
+.eb-zona-gauge-fill {
+  width: 100%;
+  border-radius: 6px 6px 0 0;
+  transition: height 0.4s ease, background 0.3s ease;
+}
+.eb-zona-pv {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.eb-zona-sp {
+  font-size: 9px;
+  color: #9ca3af;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── gráfico + config da zona selecionada ────────────────────────────────── */
+.eb-zona-detalhe {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 16px;
+  align-items: stretch;
+}
+@media (max-width: 860px) {
+  .eb-zona-detalhe { grid-template-columns: 1fr; }
+}
+.eb-zona-config {
+  display: flex;
+  flex-direction: column;
+}
+.eb-zona-config-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.eb-zona-config-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #6b7280;
+}
+.eb-zona-config-fields input {
+  font: inherit;
+  font-size: 14px;
+  padding: 8px 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+}
+.eb-zona-config-hint {
+  margin-top: 10px;
+  font-size: 11px;
+  color: #9ca3af;
+  line-height: 1.4;
+}
+
+.eb-zona-chart-legenda {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: #4b5563;
+  padding: 0 4px 8px;
+}
+.eb-zona-chart-legenda span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.eb-zona-chart-legenda i {
+  display: inline-block;
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.eb-vazio {
+  padding: 40px 0;
+  text-align: center;
+  color: #9ca3af;
+  font-size: 13px;
+}
+
+/* ── alarmes ──────────────────────────────────────────────────────────────── */
+.eb-alarmes-tabela {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+}
+.eb-alarmes-head, .eb-alarmes-row {
+  display: grid;
+  grid-template-columns: 1.2fr 2fr 2fr 1.3fr;
+  gap: 8px;
+  padding: 8px 6px;
+}
+.eb-alarmes-head {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: #9ca3af;
+  border-bottom: 1px solid #e5e7eb;
+}
+.eb-alarmes-row {
+  border-bottom: 1px solid #f3f4f6;
+  align-items: center;
+}
+.eb-alarmes-row:last-child {
+  border-bottom: none;
+}
+.eb-alarmes-tag {
+  font-weight: 700;
+  font-size: 12px;
+}
+.eb-alarmes-aviso .eb-alarmes-tag  { color: #d97706; }
+.eb-alarmes-parada .eb-alarmes-tag { color: #dc2626; }
+
+/* ── aba Relatório ────────────────────────────────────────────────────────── */
+.eb-periodo {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.eb-periodo label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #6b7280;
+}
+.eb-periodo input {
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 9px;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+}
+.eb-btn {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+  background: white;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  padding: 9px 16px;
+  cursor: pointer;
+}
+.eb-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.eb-btn-primary {
+  color: white;
+  background: #2563eb;
+  border-color: transparent;
+}
+.eb-erro {
+  margin-top: 10px;
+  color: #dc2626;
+  font-size: 13px;
+}
+
+.eb-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px;
+}
+.eb-stats-item {
+  border: 1.5px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 10px;
+  text-align: center;
+}
+.eb-stats-n {
+  font-size: 10px;
+  font-weight: 700;
+  color: #6b7280;
+  letter-spacing: 0.4px;
+}
+.eb-stats-v {
+  font-size: 17px;
+  font-weight: 700;
+  color: #111827;
+  font-variant-numeric: tabular-nums;
+}
+.eb-stats-v small {
+  font-size: 10px;
+  font-weight: 500;
+  color: #6b7280;
+}
+.eb-stats-mm {
+  font-size: 11px;
+  color: #9ca3af;
+  font-variant-numeric: tabular-nums;
+}

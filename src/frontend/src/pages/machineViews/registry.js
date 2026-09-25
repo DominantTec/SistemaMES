@@ -5,27 +5,26 @@
 // registrado aqui conforme `tipo_maquina`. Se nenhum casar, usa-se a visão de
 // produção padrão (OEE, paradas, Pareto etc.).
 //
-// Para adicionar um novo tipo: crie o componente e registre um matcher abaixo.
+// Mapa exato, não mais regex (Fase 6): `tipo_maquina` agora vem de um catálogo no
+// banco (tb_tipo_maquina, com FK garantindo integridade — ver
+// api/services/queries/_core.py), não mais texto livre digitado à mão. As chaves
+// aqui precisam bater com o `nome` cadastrado no catálogo.
+//
+// Para adicionar um novo tipo: crie o componente, registre aqui, e cadastre o
+// mesmo nome em Configurações → Tipos de Máquina.
 import EnsaioView from "./EnsaioView";
 import FornoView from "./FornoView";
+import ExtrusoraView from "./ExtrusoraView";
+import ExtrusoraBausanoView from "./ExtrusoraBausanoView";
 
-const REGISTRY = [
-  {
-    id: "ensaio",
-    // tração / flexão / ensaio (sem acento e caixa)
-    match: (tipo) => /trac|traç|flex|ensaio/i.test(tipo || ""),
-    Component: EnsaioView,
-  },
-  {
-    id: "forno",
-    // forno mufla (tratamento térmico / perda ao fogo)
-    match: (tipo) => /forno|mufla/i.test(tipo || ""),
-    Component: FornoView,
-  },
-];
+const REGISTRY = {
+  "Ensaio":            EnsaioView,
+  "Forno Mufla":       FornoView,
+  "Extrusora":         ExtrusoraView,
+  "Extrusora Bausano": ExtrusoraBausanoView,
+};
 
 /** Retorna o componente de corpo para o tipo, ou null (usa produção padrão). */
 export function getMachineView(tipo) {
-  const found = REGISTRY.find((v) => v.match(tipo));
-  return found ? found.Component : null;
+  return REGISTRY[tipo] || null;
 }

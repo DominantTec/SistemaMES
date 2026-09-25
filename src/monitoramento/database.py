@@ -1,123 +1,177 @@
-import platform
-import pyodbc
-from logger import logger
+"""Conexões com os bancos do MES: SQL Server (cadastro, turnos) e PostgreSQL/TimescaleDB
+(telemetria: tb_log_registrador).
+
+O schema da telemetria pertence à API (`api/services/db.py::ensure_telemetry_schema`) — aqui
+só se conecta e, quando preciso, espera a tabela existir. Antes o DDL vivia duplicado nos
+dois lados e já tinha divergido.
+"""
 import os
-import pandas as pd
-from dotenv import load_dotenv
+import platform
+import time
 from pathlib import Path
 
-# Carrega .env.local primeiro (overrides para rodar fora do Docker, ex: Windows)
+import psycopg
+import pyodbc
+from dotenv import load_dotenv
+
+from logger import logger
+
+# PCP 2.0: DB_BACKEND=postgres → cadastro e telemetria no MESMO banco (PostgreSQL+TimescaleDB, PG_*).
+USA_POSTGRES = os.getenv("DB_BACKEND", "mssql").strip().lower() == "postgres"
+
+# .env.local primeiro (overrides para rodar fora do Docker, ex.: Windows), depois o .env
 _local_env = Path(__file__).parent / ".env.local"
 if _local_env.exists():
     load_dotenv(_local_env, override=True)
-
-# Carrega .env principal (credenciais e configurações padrão)
 load_dotenv(Path(__file__).parent.parent / ".env")
 
 
 def _default_driver() -> str:
-    """Retorna o driver ODBC adequado ao sistema operacional."""
     if platform.system() == "Windows":
-        for drv in ("{ODBC Driver 18 for SQL Server}", "{ODBC Driver 17 for SQL Server}"):
-            if drv.strip("{}") in [d for d in pyodbc.drivers()]:
-                return drv
+        instalados = pyodbc.drivers()
+        for drv in ("ODBC Driver 18 for SQL Server", "ODBC Driver 17 for SQL Server"):
+            if drv in instalados:
+                return "{%s}" % drv
         return "{ODBC Driver 17 for SQL Server}"
     return "{FreeTDS}"
 
 
-def get_connection_db(driver=None, server=None, database=None):
+class _CursorCompat:
+    """Faz um cursor psycopg falar o dialeto do pyodbc que o adaptador usa: marcador `?` e `execute(sql, *params)`."""
+
+    def __init__(self, cur):
+        self._c = cur
+
+    def execute(self, sql, *params):
+        if len(params) == 1 and isinstance(params[0], (list, tuple)):
+            params = tuple(params[0])
+        self._c.execute(sql.replace("?", "%s"), params or None)
+        return self
+
+    def __getattr__(self, nome):
+        return getattr(self._c, nome)
+
+
+class _ConexaoCompat:
+    def __init__(self, conn):
+        self._conn = conn
+
+    def cursor(self):
+        return _CursorCompat(self._conn.cursor())
+
+    def close(self):
+        self._conn.close()
+
+    @property
+    def closed(self):
+        return self._conn.closed
+
+
+def _pg_conectar(**extra):
+    dsn = os.getenv("PG_DSN")
+    if dsn:                                   # aceita o formato SQLAlchemy da API
+        return psycopg.connect(dsn.replace("postgresql+psycopg://", "postgresql://"), **extra)
+    return psycopg.connect(
+        host=os.getenv("PG_HOST", "localhost"), port=os.getenv("PG_PORT", "5432"), dbname=os.getenv("PG_NAME"),
+        user=os.getenv("PG_USER"), password=os.getenv("PG_PASSWORD"), **extra)
+
+
+def get_connection_db():
+    """Cadastro/turnos: SQL Server, ou o Postgres unificado (DB_BACKEND=postgres). None se não conseguir."""
+    if USA_POSTGRES:
+        try:
+            return _ConexaoCompat(_pg_conectar(connect_timeout=5, options="-c statement_timeout=10000", autocommit=True))
+        except Exception as e:
+            logger.error("Erro ao conectar ao Postgres (cadastro): %s", e)
+            return None
     try:
-        driver   = os.getenv('DB_DRIVER') or _default_driver()
-        host     = os.getenv('DB_HOST', 'localhost')
-        port     = os.getenv('DB_PORT', '1433')
-        database = os.getenv("DB_NAME")
-        user     = os.getenv("DB_USER")
-        password = os.getenv("DB_PASSWORD")
-
-        # FreeTDS aceita PORT= como keyword separada.
-        # ODBC Driver 17/18 exige porta embutida no SERVER: "host,porta"
-        if "FreeTDS" in driver:
-            server_str = f"SERVER={host};PORT={port};"
-        else:
-            server_str = f"SERVER={host},{port};"
-
-        connection_string = (
-            f"DRIVER={driver};"
-            f"{server_str}"
-            f"DATABASE={database};"
-            f"UID={user};"
-            f"PWD={password};"
-            "TrustServerCertificate=yes;"
-            "Encrypt=no;"
-        )
-
-        conn = pyodbc.connect(connection_string)
-        logger.info("Conexão com o banco bem-sucedida!")
+        driver = os.getenv("DB_DRIVER") or _default_driver()
+        host = os.getenv("DB_HOST", "localhost")
+        port = os.getenv("DB_PORT", "1433")
+        # FreeTDS aceita PORT= à parte; o Driver 17/18 exige "host,porta" em SERVER
+        server = f"SERVER={host};PORT={port};" if "FreeTDS" in driver else f"SERVER={host},{port};"
+        conn = pyodbc.connect(
+            f"DRIVER={driver};{server}DATABASE={os.getenv('DB_NAME')};"
+            f"UID={os.getenv('DB_USER')};PWD={os.getenv('DB_PASSWORD')};"
+            "TrustServerCertificate=yes;Encrypt=no;")
         return conn
     except Exception as e:
-        logger.error("Erro ao conectar ao banco de dados: %s", e)
+        logger.error("Erro ao conectar ao SQL Server: %s", e)
         return None
 
 
-def execute_select(query: str, params: dict | None = None, connection=None) -> pd.DataFrame:
-    """
-    Executa uma query SELECT com parâmetros e retorna um DataFrame.
-
-    Args:
-        query (str): Query SQL com placeholders '?'
-        params (dict): Dicionário com parâmetros
-
-    Returns:
-        pd.DataFrame
-    """
+def get_connection_ts():
+    """PostgreSQL/TimescaleDB (telemetria). Timeouts curtos: banco lento não trava o adaptador."""
+    if USA_POSTGRES:
+        try:
+            return _pg_conectar(connect_timeout=5, options="-c statement_timeout=10000", autocommit=True)
+        except Exception as e:
+            logger.warning("Erro ao conectar à telemetria (Postgres unificado): %s", e)
+            return None
     try:
-        cursor = connection.cursor()
-
-        if params:
-            cursor.execute(query, list(params.values()))
-        else:
-            cursor.execute(query)
-
-        columns = [column[0] for column in cursor.description]
-        rows = cursor.fetchall()
-
-        df = pd.DataFrame.from_records(rows, columns=columns)
-
-        return df
-
+        return psycopg.connect(
+            host=os.getenv("TS_DB_HOST", "localhost"), port=os.getenv("TS_DB_PORT", "5432"),
+            dbname=os.getenv("TS_DB_NAME"), user=os.getenv("TS_DB_USER"),
+            password=os.getenv("TS_DB_PASSWORD"),
+            connect_timeout=5, options="-c statement_timeout=10000", autocommit=True)
     except Exception as e:
-        logger.error("Erro ao executar SELECT: %s", e)
-        raise
+        logger.warning("Erro ao conectar à telemetria (Postgres/TimescaleDB): %s", e)
+        return None
 
 
-def insert_dataframe(df: pd.DataFrame, table_name: str, connection=None):
-    """
-    Insere dados de um DataFrame em uma tabela SQL Server.
+def esperar_tabela_telemetria(conn_ts, timeout_s: int = 120) -> bool:
+    """A API cria tb_log_registrador ao subir; espera ela aparecer em vez de recriá-la aqui."""
+    fim = time.monotonic() + timeout_s
+    while time.monotonic() < fim:
+        try:
+            with conn_ts.cursor() as cur:
+                cur.execute("SELECT to_regclass('tb_log_registrador') IS NOT NULL")
+                if cur.fetchone()[0]:
+                    return True
+        except Exception as e:
+            logger.warning("Aguardando tb_log_registrador: %s", e)
+        time.sleep(2)
+    return False
 
-    Args:
-        df (pd.DataFrame): DataFrame com dados
-        table_name (str): Nome da tabela
-    """
-    try:
-        cursor = connection.cursor()
 
-        columns = ", ".join(df.columns)
-        placeholders = ", ".join(["?"] * len(df.columns))
+class Bancos:
+    """Conexões preguiçosas com reconexão. Uma instância por thread/worker: as conexões
+    do pyodbc não são seguras para uso concorrente."""
 
-        query = f"""
-        INSERT INTO {table_name} ({columns})
-        VALUES ({placeholders})
-        """
+    def __init__(self):
+        self._db = None
+        self._ts = None
 
-        cursor.fast_executemany = True  # Performance boost
-        cursor.executemany(query, df.values.tolist())
+    def db(self):
+        if self._db is None:
+            self._db = get_connection_db()
+        if self._db is None:
+            raise ConnectionError("SQL Server indisponível")
+        return self._db
 
-        connection.commit()
-        logger.info(
-            f"{len(df)} registros inseridos com sucesso em {table_name}")
+    def ts(self):
+        if self._ts is None or self._ts.closed:
+            self._ts = get_connection_ts()
+        if self._ts is None:
+            raise ConnectionError("Telemetria (Postgres) indisponível")
+        return self._ts
 
-    except Exception as e:
-        if connection:
-            connection.rollback()
-        logger.error("Erro ao inserir dados: %s", e)
-        raise
+    def descartar_db(self):
+        try:
+            if self._db is not None:
+                self._db.close()
+        except Exception:
+            pass
+        self._db = None
+
+    def descartar_ts(self):
+        try:
+            if self._ts is not None:
+                self._ts.close()
+        except Exception:
+            pass
+        self._ts = None
+
+    def fechar(self):
+        self.descartar_db()
+        self.descartar_ts()

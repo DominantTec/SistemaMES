@@ -1,9 +1,11 @@
 import asyncio
 from typing import Optional
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
+from api.services.auth import autenticar_websocket, usuario_atual
+from api.modules.permissions import exige_permissao
 from api.services.queries import (
     get_os_manutencao,
     create_os_manual,
@@ -16,6 +18,13 @@ from api.services.queries import (
 )
 
 router = APIRouter(prefix="/api/manutencao", tags=["manutencao"])
+
+# Auth em cada rota HTTP, não no router: dependência no router também tentaria
+# resolver contra a rota @router.websocket abaixo, e HTTPBearer (usado por
+# usuario_atual) não sabe lidar com WebSocket — toda conexão caía com 500 antes do
+# handler rodar, e a tela de manutenção nunca recebia updates (só refresh manual
+# "funcionava" via HTTP). O WS já se autentica sozinho via autenticar_websocket().
+_auth = [Depends(usuario_atual)]
 
 
 class CreateOSBody(BaseModel):
@@ -41,7 +50,7 @@ class CancelarBody(BaseModel):
     motivo: Optional[str] = ""
 
 
-@router.get("")
+@router.get("", dependencies=_auth)
 def list_os(
     status:     Optional[str] = None,
     linha_id:   Optional[int] = None,
@@ -52,35 +61,35 @@ def list_os(
                               maquina_id=maquina_id, limite=limite)
 
 
-@router.get("/stats")
+@router.get("/stats", dependencies=_auth)
 def manutencao_stats():
     return get_manutencao_stats()
 
 
-@router.get("/manutentores/{ihm_id}")
+@router.get("/manutentores/{ihm_id}", dependencies=_auth)
 def manutentores(ihm_id: int):
     return get_manutentores_ihm(ihm_id)
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(exige_permissao("manutencao:gerenciar"))])
 def create_os(body: CreateOSBody):
     id_os = create_os_manual(body.model_dump())
     return {"id_os": id_os, "ok": True}
 
 
-@router.patch("/{os_id}/iniciar")
+@router.patch("/{os_id}/iniciar", dependencies=[Depends(exige_permissao("manutencao:gerenciar"))])
 def iniciar(os_id: int, body: IniciarBody):
     iniciar_atendimento_os(os_id, body.manutentor or "")
     return {"ok": True}
 
 
-@router.patch("/{os_id}/concluir")
+@router.patch("/{os_id}/concluir", dependencies=[Depends(exige_permissao("manutencao:gerenciar"))])
 def concluir(os_id: int, body: ConcluirBody):
     concluir_os(os_id, body.problema or "", body.solucao or "", body.manutentor or "")
     return {"ok": True}
 
 
-@router.patch("/{os_id}/cancelar")
+@router.patch("/{os_id}/cancelar", dependencies=[Depends(exige_permissao("manutencao:gerenciar"))])
 def cancelar(os_id: int, body: CancelarBody):
     cancelar_os(os_id, body.motivo or "")
     return {"ok": True}
@@ -88,6 +97,9 @@ def cancelar(os_id: int, body: CancelarBody):
 
 @router.websocket("/ws")
 async def manutencao_ws(websocket: WebSocket):
+    if await autenticar_websocket(websocket) is None:
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     try:
         while True:

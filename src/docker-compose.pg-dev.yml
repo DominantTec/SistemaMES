@@ -1,0 +1,28 @@
+# Postgres + TimescaleDB UNIFICADO de desenvolvimento (PCP 2.0).
+# Projeto compose próprio, volume próprio, porta própria — não toca no dev antigo nem na Dominant.
+#
+#   docker compose -p pcp-pg-dev -f docker-compose.pg-dev.yml up -d
+#   DSN:  postgresql+psycopg://pcp:pcp_dev@localhost:55700/pcp
+#
+# Porta 55700: o Windows reserva 55385-55484 (e 5040) — evite essas faixas.
+services:
+  pg:
+    image: timescale/timescaledb:latest-pg16
+    container_name: pcp-pg-dev
+    ports:
+      - "55700:5432"
+    environment:
+      POSTGRES_USER: pcp
+      POSTGRES_PASSWORD: pcp_dev
+      POSTGRES_DB: pcp
+      TZ: America/Sao_Paulo
+    volumes:
+      - pg-dev-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pcp -d pcp"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pg-dev-data:

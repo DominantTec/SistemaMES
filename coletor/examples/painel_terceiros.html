@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel de terceiros — máquina ao vivo</title>
+<!--
+  EXEMPLO de um sistema DE TERCEIROS (o ERP, o painel ou o aplicativo do próprio cliente)
+  mostrando uma máquina em tempo real. Não usa o PCP nem banco de dados: só a API do Coletor.
+  Abrir:  painel_terceiros.html?key=<chave de LEITURA>[&api=http://localhost:8101][&device=ihm-1]
+-->
+<style>
+  :root {
+    --bg:#0c1224; --panel:#131c36; --panel2:#1a2547; --line:#2a3a68; --txt:#f1f4fc; --mut:#aab6d6;
+    --ok:#34d986; --warn:#ffb42e; --bad:#ff5a6e; --acc:#55aaff; --cold:#55aaff;
+    --mono: ui-monospace, "JetBrains Mono", Consolas, monospace;
+  }
+  * { box-sizing:border-box; }
+  html { font-size:16px; }
+  body { margin:0; background:var(--bg); color:var(--txt); font-family:system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height:1.45; }
+  h1 { font-size:1.35rem; margin:0; font-weight:650; }
+  h2 { font-size:1.15rem; margin:0 0 4px; font-weight:650; }
+  .sub { color:var(--mut); font-size:.92rem; margin:0 0 12px; }
+  header { display:flex; flex-wrap:wrap; gap:12px 28px; align-items:center; padding:16px 24px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header .grow { flex:1; min-width:220px; }
+  header p { margin:2px 0 0; color:var(--mut); font-size:.92rem; }
+  .lights { display:flex; flex-wrap:wrap; gap:10px; }
+  .light { display:flex; align-items:center; gap:10px; padding:8px 14px; border-radius:10px; background:var(--panel2); border:1px solid var(--line); font-size:.92rem; }
+  .light b { display:block; font-size:.98rem; }
+  .light span.d { color:var(--mut); font-size:.8rem; }
+  .dot { width:14px; height:14px; border-radius:50%; background:var(--mut); flex:none; }
+  .light.ok .dot { background:var(--ok); box-shadow:0 0 10px var(--ok); }
+  .light.bad .dot { background:var(--bad); box-shadow:0 0 10px var(--bad); animation:blink 1s infinite; }
+  @keyframes blink { 50% { opacity:.35; } }
+  main { max-width:1360px; margin:0 auto; padding:20px 24px 90px; display:grid; gap:22px; }
+
+  /* introdução */
+  .intro { background:linear-gradient(135deg,#182a55,#132146); border:1px solid #33488a; border-radius:14px; padding:18px 22px; }
+  .intro h2 { font-size:1.2rem; }
+  .intro p { margin:6px 0; font-size:1.02rem; }
+  .intro .close { float:right; background:none; border:1px solid var(--line); color:var(--mut); border-radius:8px; padding:4px 10px; cursor:pointer; font:inherit; font-size:.85rem; }
+
+  /* caminho do dado */
+  .flow { display:grid; grid-template-columns:1fr 70px 1fr 70px 1fr; gap:6px; align-items:stretch; }
+  @media (max-width:900px){ .flow { grid-template-columns:1fr; } .arrow { display:none; } }
+  .node { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; text-align:center; }
+  .node .ic { font-size:1.9rem; } .node b { display:block; font-size:1.05rem; margin:2px 0; } .node span { color:var(--mut); font-size:.88rem; display:block; }
+  .node.mine { border-color:var(--acc); }
+  .arrow { display:flex; align-items:center; justify-content:center; position:relative; color:var(--mut); font-size:1.7rem; }
+  .arrow i { position:absolute; width:12px; height:12px; border-radius:50%; background:var(--ok); opacity:0; }
+  .arrow.go i { animation:travel .9s ease-out; }
+  @keyframes travel { 0% { left:8px; opacity:1; } 100% { left:calc(100% - 20px); opacity:0; } }
+  .flowinfo { text-align:center; color:var(--mut); font-size:.95rem; margin-top:8px; }
+  .flowinfo b { color:var(--txt); font-variant-numeric:tabular-nums; }
+
+  /* resumo */
+  #resumo { border-radius:14px; padding:18px 24px; font-size:1.5rem; font-weight:650; background:var(--panel); border:2px solid var(--line); }
+  #resumo.ok { border-color:var(--ok); } #resumo.warn { border-color:var(--warn); } #resumo.bad { border-color:var(--bad); }
+  #resumo small { display:block; font-size:.95rem; font-weight:400; color:var(--mut); margin-top:4px; }
+  #banner { display:none; border-radius:12px; padding:14px 18px; background:#3b1520; border:1px solid var(--bad); color:#ffd3d9; font-size:1.02rem; }
+  #banner b { color:#fff; }
+
+  /* cartões */
+  .cards { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
+  @media (max-width:1000px){ .cards { grid-template-columns:repeat(2,1fr); } } @media (max-width:640px){ .cards { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:16px 18px; display:flex; flex-direction:column; }
+  .card .k { font-weight:650; font-size:1.02rem; }
+  .card .v { font-size:2.3rem; font-weight:700; margin:6px 0 2px; font-variant-numeric:tabular-nums; line-height:1.15; }
+  .card .v small { font-size:1rem; color:var(--mut); font-weight:500; margin-left:6px; }
+  .card .s { color:var(--txt); font-size:.95rem; min-height:1.3em; }
+  .card .what { margin-top:auto; padding-top:10px; color:var(--mut); font-size:.88rem; border-top:1px dashed var(--line); }
+  .card.stale .v, .card.stale .s, .card.stale .pills { opacity:.4; }
+  .pills { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0 4px; }
+  .pill { padding:7px 14px; border-radius:99px; font-weight:650; font-size:.95rem; background:var(--panel2); color:var(--mut); border:1px solid var(--line); }
+  .pill.warn { background:#3d2b0c; color:var(--warn); border-color:var(--warn); } .pill.bad { background:#3d1320; color:var(--bad); border-color:var(--bad); }
+
+  /* zonas */
+  .box { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px 20px; }
+  .legend { display:flex; flex-wrap:wrap; gap:8px 18px; margin:0 0 12px; font-size:.9rem; color:var(--mut); }
+  .legend span::before { content:""; display:inline-block; width:11px; height:11px; border-radius:3px; margin-right:6px; vertical-align:-1px; background:var(--c); }
+  .zones { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px,1fr)); gap:10px; }
+  .z { background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px 12px; border-left:5px solid var(--cold); }
+  .z.ok { border-left-color:var(--ok); } .z.hot { border-left-color:var(--warn); } .z.cold { border-left-color:var(--cold); }
+  .z .n { font-size:.85rem; color:var(--mut); } .z .pv { font-size:1.5rem; font-weight:700; font-variant-numeric:tabular-nums; }
+  .z .sp { font-size:.85rem; color:var(--mut); } .z .st { font-size:.82rem; font-weight:650; margin-top:2px; }
+  .z.ok .st { color:var(--ok); } .z.hot .st { color:var(--warn); } .z.cold .st { color:var(--cold); }
+  .bar { height:6px; border-radius:3px; background:#0a1020; margin-top:7px; overflow:hidden; } .bar i { display:block; height:100%; width:0; background:var(--cold); transition:width .4s; }
+  .z.ok .bar i { background:var(--ok); } .z.hot .bar i { background:var(--warn); }
+  .z.stale { opacity:.4; }
+
+  /* gráficos */
+  .charts { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px,1fr)); gap:14px; }
+  .chart .top { display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap; }
+  .chart .now { font-size:1.6rem; font-weight:700; font-variant-numeric:tabular-nums; }
+  .chart canvas { width:100%; height:130px; display:block; margin-top:6px; }
+  .chart .ax { display:flex; justify-content:space-between; color:var(--mut); font-size:.82rem; margin-top:2px; }
+
+  /* feed */
+  .feed { list-style:none; margin:0; padding:0; }
+  .feed li { padding:8px 0; border-bottom:1px solid var(--line); display:flex; gap:12px; font-size:1rem; }
+  .feed li:first-child { color:#fff; font-weight:600; }
+  .feed .t { color:var(--mut); font-variant-numeric:tabular-nums; flex:none; }
+  .feed .raw { display:none; color:#8fa3d6; font:.8rem var(--mono); word-break:break-all; margin-top:3px; }
+  .tech .feed .raw { display:block; }
+  .switch { background:var(--panel2); border:1px solid var(--line); color:var(--txt); border-radius:8px; padding:6px 12px; cursor:pointer; font:inherit; font-size:.88rem; }
+
+  /* guia */
+  #btn-guia { position:fixed; right:18px; bottom:18px; z-index:20; background:var(--acc); color:#04101f; border:0; border-radius:99px; padding:13px 20px; font:inherit; font-weight:700; cursor:pointer; box-shadow:0 6px 24px #0008; }
+  #guia { position:fixed; top:0; right:0; bottom:0; width:min(480px,100%); background:#0f1830; border-left:1px solid var(--line); z-index:30; padding:22px 24px; overflow:auto; transform:translateX(100%); transition:transform .25s; box-shadow:-10px 0 40px #0009; }
+  #guia.open { transform:none; }
+  #guia h3 { margin:20px 0 6px; font-size:1.05rem; color:var(--acc); } #guia p, #guia li { font-size:.98rem; } #guia ul, #guia ol { padding-left:20px; margin:6px 0; }
+  #guia dt { font-weight:650; margin-top:8px; } #guia dd { margin:2px 0 0 0; color:var(--mut); font-size:.93rem; }
+  #guia .x { float:right; background:var(--panel2); border:1px solid var(--line); color:var(--txt); border-radius:8px; padding:6px 12px; cursor:pointer; font:inherit; }
+  code { font-family:var(--mono); color:var(--acc); }
+
+  #cfg { display:none; max-width:560px; margin:70px auto; padding:0 24px; } #cfg input { width:100%; padding:11px; margin:8px 0 14px; background:var(--panel); color:var(--txt); border:1px solid var(--line); border-radius:8px; font:inherit; }
+  #cfg button { padding:11px 20px; border:0; border-radius:8px; background:var(--acc); color:#04101f; font-weight:700; cursor:pointer; font:inherit; }
+</style>
+</head>
+<body>
+
+<div id="cfg">
+  <h1>Painel de terceiros</h1>
+  <p class="sub">Informe onde está o Coletor e a chave de leitura.</p>
+  <label>Endereço do Coletor</label><input id="in-api" value="http://localhost:8101">
+  <label>Chave de leitura</label><input id="in-key" type="password">
+  <button id="go">Conectar</button>
+</div>
+
+<div id="app" style="display:none">
+<header>
+  <div class="grow">
+    <h1 id="title">Máquina ao vivo</h1>
+    <p id="lat">Exemplo de sistema de terceiros lendo a máquina em tempo real</p>
+  </div>
+  <div class="lights">
+    <div class="light" id="lt-conn"><span class="dot"></span><div><b id="lt-conn-t">Conectando…</b><span class="d">Esta tela ⇄ Coletor</span></div></div>
+    <div class="light" id="lt-dev"><span class="dot"></span><div><b id="lt-dev-t">—</b><span class="d">Coletor ⇄ Máquina</span></div></div>
+  </div>
+</header>
+
+<main>
+  <section class="intro" id="intro">
+    <button class="close" id="intro-x">Ocultar</button>
+    <h2>O que você está vendo</h2>
+    <p>Esta é uma <b>máquina de verdade sendo acompanhada ao vivo</b>, em uma tela que <b>não é do nosso sistema</b>.</p>
+    <p>Ela representa o programa que <b>qualquer empresa</b> poderia ter — o ERP, um painel de gestão, um aplicativo próprio. Basta ligar no nosso <b>Coletor</b>, que é quem conversa com a máquina e entrega os dados prontos para quem quiser usar.</p>
+    <p style="color:var(--mut);font-size:.93rem">Cada número abaixo tem uma explicação escrita logo embaixo. Para um roteiro do que falar, use o botão <b>“Guia da apresentação”</b> no canto da tela.</p>
+  </section>
+
+  <section>
+    <h2>Como o dado chega até esta tela</h2>
+    <p class="sub">Cada vez que a máquina muda alguma coisa, o Coletor avisa esta tela na hora — sem precisar atualizar a página.</p>
+    <div class="flow">
+      <div class="node"><div class="ic">🏭</div><b>A máquina</b><span>O computador que controla a máquina mede tudo: temperatura, pressão, motores…</span></div>
+      <div class="arrow" id="ar1">➜<i></i></div>
+      <div class="node mine"><div class="ic">📡</div><b>O Coletor</b><span>Nosso produto. Lê a máquina o tempo todo, avisa se ela sumir e entrega os dados a quem pedir.</span></div>
+      <div class="arrow" id="ar2">➜<i></i></div>
+      <div class="node"><div class="ic">🖥️</div><b>Esta tela</b><span>O sistema do cliente (aqui, um exemplo). Só mostra o que o Coletor entrega.</span></div>
+    </div>
+    <p class="flowinfo">Atualizações recebidas: <b id="cnt">0</b> · última há <b id="ago">—</b></p>
+  </section>
+
+  <section id="resumo" class="warn">Conectando…<small>Aguarde alguns segundos.</small></section>
+  <div id="banner"><b>A máquina parou de responder ao Coletor.</b> Pode ser cabo, energia ou rede. Os números abaixo estão <b>apagados</b> porque são só os últimos que chegaram — <b>não são valores atuais</b>. O Coletor não inventa dados: quando não sabe, avisa.</div>
+
+  <section>
+    <h2>Os números principais</h2>
+    <p class="sub">O que está acontecendo agora na máquina.</p>
+    <div class="cards">
+      <div class="card" data-t="etapa"><div class="k">Situação da máquina</div><div class="v" id="v-etapa" style="font-size:1.8rem">—</div><div class="s" id="s-etapa"></div>
+        <div class="what">Em que fase a máquina está: desligada, esquentando, pronta ou produzindo.</div></div>
+      <div class="card" data-t="pressao_cabeca_bar"><div class="k">Pressão do material</div><div class="v"><span id="v-pressao">—</span><small>bar</small></div><div class="s" id="s-pressao">&nbsp;</div>
+        <div class="what">Com que força o material está sendo empurrado na saída da máquina. Ajuda a perceber entupimentos e excessos.</div></div>
+      <div class="card" data-t="forca_kn"><div class="k">Força aplicada</div><div class="v"><span id="v-forca">—</span><small>kN</small></div><div class="s">&nbsp;</div>
+        <div class="what">Esforço que a máquina faz para empurrar o material. Sobe quando o trabalho fica mais pesado.</div></div>
+      <div class="card" data-t="tonelada_atual"><div class="k">Força em toneladas</div><div class="v"><span id="v-ton">—</span><small>t</small></div><div class="s">Menor: <b id="v-tmin">—</b> · Maior: <b id="v-tmax">—</b></div>
+        <div class="what">É a mesma força, só que em toneladas. Guarda o menor e o maior valor desde o último “zeramento”.</div></div>
+      <div class="card" id="c-mot" data-t="corrente_motor1"><div class="k">Motores</div><div class="s" id="v-mot" style="font-size:1.05rem;margin-top:10px;line-height:1.9">—</div>
+        <div class="what">Quanta energia (em amperes, “A”) cada motor está usando. Quanto mais pesado o trabalho, mais alto o número.</div></div>
+      <div class="card" data-t="alarme_aviso"><div class="k">Alarmes</div>
+        <div class="pills"><span class="pill" id="al-aviso">Aviso: desligado</span><span class="pill" id="al-parada">Parada: desligado</span></div>
+        <div class="what"><b>Aviso</b>: algo merece atenção, mas a máquina segue funcionando. <b>Parada</b>: problema sério — a máquina para até alguém resolver.</div></div>
+    </div>
+  </section>
+
+  <section class="box">
+    <h2>Aquecimento da máquina — <span id="zsum">—</span></h2>
+    <p class="sub">O material passa por <b id="znum">18</b> trechos aquecidos, um depois do outro. Cada quadro mostra a <b>temperatura de agora</b> e a <b>meta</b> daquele trecho. A máquina só começa a produzir quando todos chegam na meta.</p>
+    <div class="legend"><span style="--c:var(--cold)">Ainda aquecendo</span><span style="--c:var(--ok)">Na meta (até 5 °C de diferença)</span><span style="--c:var(--warn)">Acima da meta</span></div>
+    <div class="zones" id="zones"></div>
+  </section>
+
+  <section>
+    <h2>O que aconteceu nos últimos minutos</h2>
+    <p class="sub">Cada gráfico tem a sua própria escala: ele mostra <b>se o valor está subindo, descendo ou estável</b>. A esquerda é o passado e a direita é agora. (Nos primeiros minutos ele mostra só o que já foi acompanhado.)</p>
+    <div class="charts">
+      <div class="box chart"><div class="top"><b>Pressão do material</b><span class="now"><span id="n-p">—</span> bar</span></div><canvas id="ch-p"></canvas><div class="ax"><span id="ch-p-l">—</span><span id="r-p">—</span><span>agora</span></div></div>
+      <div class="box chart"><div class="top"><b>Força aplicada</b><span class="now"><span id="n-f">—</span> kN</span></div><canvas id="ch-f"></canvas><div class="ax"><span id="ch-f-l">—</span><span id="r-f">—</span><span>agora</span></div></div>
+    </div>
+  </section>
+
+  <section class="box" id="feedbox">
+    <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
+      <div><h2>O que está chegando neste instante</h2><p class="sub" style="margin:0">Cada linha é um aviso que o Coletor acabou de enviar. Só chega o que <b>mudou</b> — coisa parada não gera aviso.</p></div>
+      <button class="switch" id="tech">Mostrar como o sistema recebe (para quem é de TI)</button>
+    </div>
+    <ul class="feed" id="feed"></ul>
+  </section>
+</main>
+
+<button id="btn-guia">❓ Guia da apresentação</button>
+<aside id="guia">
+  <button class="x" id="guia-x">Fechar</button>
+  <h2>Guia da apresentação</h2>
+  <h3>Em uma frase</h3>
+  <p>“Esta é uma tela de <b>outro sistema</b>, que não é o nosso, mostrando a máquina ao vivo — porque o nosso Coletor entrega os dados de forma aberta para qualquer sistema usar.”</p>
+  <h3>Três pontos para falar</h3>
+  <ol>
+    <li><b>Não fica preso.</b> Se você já tem ERP, BI ou aplicativo próprio, eles podem ler a máquina sem trocar nada do que já usam.</li>
+    <li><b>Ao vivo.</b> Quando algo muda na máquina, a tela muda em ~1 segundo. Ninguém precisa atualizar a página.</li>
+    <li><b>Honesto.</b> Se a máquina cair da rede, a tela avisa e apaga os números — não mostra dado velho como se fosse atual.</li>
+  </ol>
+  <h3>Roteiro sugerido (3 minutos)</h3>
+  <ol>
+    <li>Mostre o desenho “Como o dado chega até esta tela”.</li>
+    <li>No simulador da máquina, clique <b>Partida</b>. Aqui a situação vira <i>Aquecendo</i> e os quadros das zonas sobem, um a um, até ficarem verdes.</li>
+    <li>Ao ficar tudo verde, a situação vira <i>Produzindo</i>.</li>
+    <li>No simulador, clique <b>Forçar aviso</b>: o alarme acende aqui. Depois <b>Reset alarmes</b>.</li>
+    <li>Derrube a máquina (script <code>clp.ps1 parar</code>): a luz “Coletor ⇄ Máquina” fica vermelha e os números apagam. Religue e veja voltar sozinho.</li>
+  </ol>
+  <h3>Pequeno dicionário</h3>
+  <dl>
+    <dt>Extrusora</dt><dd>Máquina que derrete um material (por exemplo plástico) e o empurra por um molde, dando forma a perfis e tubos.</dd>
+    <dt>Zona / trecho</dt><dd>Cada faixa aquecida do “canhão” por onde o material passa. Esta máquina tem 18.</dd>
+    <dt>Meta de temperatura</dt><dd>A temperatura que o trecho deve atingir. (Nos manuais aparece como “setpoint”.)</dd>
+    <dt>Pressão</dt><dd>A força com que o material é empurrado na saída. Medida em “bar”.</dd>
+    <dt>Ampere (A)</dt><dd>Medida de quanta energia um motor está usando.</dd>
+    <dt>Coletor</dt><dd>Nosso programa que conversa com a máquina e entrega os dados para qualquer sistema.</dd>
+    <dt>CLP</dt><dd>O computador industrial que controla a máquina por dentro. O Coletor conversa com ele.</dd>
+  </dl>
+  <h3>Se o cliente perguntar…</h3>
+  <p><b>“Isso é uma máquina real?”</b> — É uma máquina <b>simulada</b>, que usa o mesmo tipo de comunicação de uma real. O próximo passo é ligar na máquina de vocês para validar com dados reais.</p>
+  <p><b>“Dá para ligar no meu sistema?”</b> — Sim. Esta tela é exatamente isso: um exemplo de sistema ligado pela porta aberta do Coletor.</p>
+  <p><b>“E se a rede cair?”</b> — Mostre o passo 5 do roteiro.</p>
+</aside>
+</div>
+
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const safe = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+  const API = (q.get('api') || safe.get('c_api') || '').replace(/\/$/, '');
+  const KEY = q.get('key') || safe.get('c_key') || '';
+  const DEVICE = q.get('device') || 'ihm-1';
+  const $ = id => document.getElementById(id);
+  if (!API || !KEY) {
+    $('cfg').style.display = 'block';
+    $('go').onclick = () => { safe.set('c_api', $('in-api').value); safe.set('c_key', $('in-key').value); location.search = ''; };
+    return;
+  }
+  $('app').style.display = 'block';
+
+  // ── textos em português comum ──────────────────────────────────────────────
+  const SITUACAO = [
+    ['Desligada', 'A máquina está parada e fria.', 'warn'],
+    ['Aquecendo', 'Esquentando para poder produzir.', 'warn'],
+    ['Pronta para produzir', 'Tudo na temperatura certa; aguardando começar.', 'ok'],
+    ['Produzindo', 'Trabalhando normalmente.', 'ok'],
+    ['Parada por alarme', 'A máquina foi parada por um problema sério.', 'bad'],
+  ];
+  const NOMES = {
+    etapa: 'Situação da máquina', alarme_aviso: 'Alarme de aviso', alarme_parada: 'Alarme de parada',
+    pressao_cabeca_bar: 'Pressão do material', forca_kn: 'Força aplicada', tonelada_atual: 'Força em toneladas',
+    tonelada_min: 'Menor força em toneladas', tonelada_max: 'Maior força em toneladas', tempo_s: 'Tempo ligada',
+    status_maquina: 'Máquina em produção', num_motores: 'Quantidade de motores', num_zonas: 'Quantidade de trechos aquecidos',
+  };
+  const UNID = { pressao_cabeca_bar: 'bar', forca_kn: 'kN', tonelada_atual: 't', tonelada_min: 't', tonelada_max: 't' };
+  const br = (v, d = 1) => (typeof v === 'number') ? v.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d }) : '—';
+
+  function frase(ev) {
+    const t = ev.tag, v = ev.value;
+    if (ev.quality !== 'good') return `${nome(t)}: sem leitura confiável`;
+    let m;
+    if (t === 'etapa') return `Situação da máquina mudou para “${(SITUACAO[v] || [v])[0]}”`;
+    if (t === 'alarme_aviso' || t === 'alarme_parada') return `${NOMES[t]} ${v ? 'LIGOU' : 'desligou'}`;
+    if ((m = t.match(/^zona(\d+)_pv_c$/))) return `Zona ${m[1]}: temperatura agora ${br(v)} °C`;
+    if ((m = t.match(/^zona(\d+)_sp_c$/))) return `Zona ${m[1]}: meta de temperatura ajustada para ${br(v, 0)} °C`;
+    if ((m = t.match(/^corrente_motor(\d+)$/))) return `Motor ${m[1]} está usando ${br(v)} A`;
+    if (t === 'tempo_s') return `Tempo ligada: ${Math.floor(v / 60)} min ${v % 60} s`;
+    return `${nome(t)}: ${typeof v === 'number' ? br(v, Number.isInteger(v) ? 0 : 1) : v}${UNID[t] ? ' ' + UNID[t] : ''}`;
+  }
+  const nome = t => NOMES[t] || t.replace(/_/g, ' ');
+
+  // ── estado ─────────────────────────────────────────────────────────────────
+  const tags = {};
+  let devState = 'connecting', connOk = false, count = 0, lastMsg = 0, dirty = true;
+  const series = { p: [], f: [] };
+  const feed = [];
+  const SPAN = 180000;
+  const t0 = Date.now();
+  const idade = ms => ms >= 90000 ? Math.round(ms / 60000) + ' min' : Math.round(ms / 1000) + ' s';
+
+  const zones = $('zones');
+  for (let i = 1; i <= 18; i++) zones.insertAdjacentHTML('beforeend',
+    `<div class="z" id="z${i}"><div class="n">Trecho ${i}</div><div class="pv" id="zpv${i}">—</div><div class="sp" id="zsp${i}">meta —</div><div class="st" id="zst${i}">&nbsp;</div><div class="bar"><i id="zb${i}"></i></div></div>`);
+
+  const num = n => { const t = tags[n]; return t && typeof t.value === 'number' ? t.value : null; };
+  const good = n => !!tags[n] && tags[n].quality === 'good';
+
+  function pulse() {
+    for (const id of ['ar1', 'ar2']) { const a = $(id); a.classList.remove('go'); void a.offsetWidth; a.classList.add('go'); }
+  }
+
+  function setTag(v) {
+    tags[v.tag] = { value: v.value, quality: v.quality };
+    const now = Date.now();
+    if (v.quality === 'good' && v.tag === 'pressao_cabeca_bar') series.p.push([now, v.value]);
+    if (v.quality === 'good' && v.tag === 'forca_kn') series.f.push([now, v.value]);
+    dirty = true;
+  }
+
+  function addFeed(ev) {
+    const d = new Date(ev.ts);
+    feed.unshift({ t: d.toLocaleTimeString('pt-BR'), txt: frase(ev), raw: JSON.stringify({ tag: ev.tag, value: ev.value, quality: ev.quality, ts: ev.ts }) });
+    feed.length = Math.min(feed.length, 10);
+    const ul = $('feed'); ul.textContent = '';
+    for (const f of feed) {
+      const li = document.createElement('li');
+      const t = document.createElement('span'); t.className = 't'; t.textContent = f.t;
+      const box = document.createElement('div');
+      const a = document.createElement('div'); a.textContent = f.txt;
+      const r = document.createElement('div'); r.className = 'raw'; r.textContent = f.raw;
+      box.append(a, r); li.append(t, box); ul.append(li);
+    }
+  }
+
+  // ── desenho da tela ────────────────────────────────────────────────────────
+  function resumo() {
+    const el = $('resumo');
+    const set = (cls, main, sub) => { el.className = cls; el.innerHTML = ''; el.append(main); const s = document.createElement('small'); s.textContent = sub; el.append(s); };
+    if (!connOk) return set('warn', 'Reconectando ao Coletor…', 'A tela perdeu o contato com o Coletor e está tentando de novo sozinha.');
+    if (devState === 'offline') return set('bad', 'A máquina está sem comunicação.', 'O Coletor avisou que não consegue falar com ela. Mostrando apenas o último valor recebido.');
+    const et = num('etapa');
+    if (et == null) return set('warn', 'Aguardando os primeiros dados da máquina…', '');
+    const [nomeSit, desc, cls] = SITUACAO[et] || ['—', '', 'warn'];
+    let na = 0, total = num('num_zonas') || 18;
+    for (let i = 1; i <= total; i++) { const pv = num(`zona${i}_pv_c`), sp = num(`zona${i}_sp_c`); if (pv != null && sp != null && Math.abs(pv - sp) <= 5) na++; }
+    const alarm = num('alarme_parada') === 1 ? '⛔ Alarme de PARADA ativo.' : num('alarme_aviso') === 1 ? '⚠ Alarme de aviso ativo.' : 'Nenhum alarme.';
+    const nivel = num('alarme_parada') === 1 ? 'bad' : (num('alarme_aviso') === 1 ? 'warn' : cls);
+    set(nivel, `A máquina está: ${nomeSit.toUpperCase()}.`, `${desc} ${na} de ${total} trechos de aquecimento na meta. ${alarm}`);
+  }
+
+  function render() {
+    const now = Date.now();
+    $('ago').textContent = lastMsg ? Math.max(0, Math.round((now - lastMsg) / 1000)) + ' s' : '—';
+    if (!dirty) return; dirty = false;
+
+    $('banner').style.display = devState === 'offline' ? 'block' : 'none';
+    document.querySelectorAll('.card[data-t]').forEach(c => c.classList.toggle('stale', !good(c.dataset.t)));
+    resumo();
+
+    const et = num('etapa'), sit = et == null ? null : (SITUACAO[et] || ['—', '']);
+    $('v-etapa').textContent = sit ? sit[0] : '—';
+    $('v-etapa').style.color = et === 4 ? 'var(--bad)' : et === 3 ? 'var(--ok)' : et === 1 ? 'var(--warn)' : '';
+    const ts = num('tempo_s');
+    $('s-etapa').textContent = (sit ? sit[1] : '') + (ts != null && ts > 0 ? ` Ligada há ${Math.floor(ts / 60)} min.` : '');
+    $('v-pressao').textContent = br(num('pressao_cabeca_bar'));
+    $('v-forca').textContent = br(num('forca_kn'));
+    $('v-ton').textContent = br(num('tonelada_atual'), 2);
+    $('v-tmin').textContent = br(num('tonelada_min'), 2); $('v-tmax').textContent = br(num('tonelada_max'), 2);
+
+    const nm = num('num_motores') || 4, mot = [];
+    for (let i = 1; i <= nm; i++) mot.push(`Motor ${i}: <b>${br(num('corrente_motor' + i))} A</b>`);
+    $('v-mot').innerHTML = mot.join('<br>');
+
+    const av = num('alarme_aviso') === 1, pa = num('alarme_parada') === 1;
+    $('al-aviso').className = 'pill' + (av ? ' warn' : ''); $('al-aviso').textContent = 'Aviso: ' + (av ? 'LIGADO' : 'desligado');
+    $('al-parada').className = 'pill' + (pa ? ' bad' : ''); $('al-parada').textContent = 'Parada: ' + (pa ? 'LIGADO' : 'desligado');
+
+    const total = num('num_zonas') || 18; let na = 0;
+    $('znum').textContent = total;
+    for (let i = 1; i <= 18; i++) {
+      const el = $('z' + i); el.style.display = i <= total ? '' : 'none';
+      const pv = num(`zona${i}_pv_c`), sp = num(`zona${i}_sp_c`);
+      $('zpv' + i).textContent = pv == null ? '—' : br(pv) + ' °C';
+      $('zsp' + i).textContent = 'meta ' + (sp == null ? '—' : br(sp, 0) + ' °C');
+      const pct = pv != null && sp ? Math.max(0, Math.min(100, pv / sp * 100)) : 0;
+      $('zb' + i).style.width = pct + '%';
+      let cls = 'cold', st = 'Aquecendo';
+      if (pv != null && sp != null) { if (Math.abs(pv - sp) <= 5) { cls = 'ok'; st = 'Na meta'; na++; } else if (pv > sp) { cls = 'hot'; st = 'Acima da meta'; } }
+      el.className = 'z ' + cls + (good(`zona${i}_pv_c`) ? '' : ' stale');
+      $('zst' + i).textContent = pv == null ? '' : st;
+    }
+    $('zsum').textContent = `${na} de ${total} na meta`;
+
+    draw('ch-p', series.p, '#55aaff', 'n-p', 'r-p');
+    draw('ch-f', series.f, '#ffb42e', 'n-f', 'r-f');
+  }
+
+  function draw(id, arr, color, nowId, rangeId) {
+    const cv = $(id), dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 400, H = cv.clientHeight || 130;
+    if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const g = cv.getContext('2d'); if (!g) return;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    g.strokeStyle = '#2a3a68'; g.lineWidth = 1;
+    for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(0, H * i / 4); g.lineTo(W, H * i / 4); g.stroke(); }
+    const now = Date.now(), pts = arr.filter(p => now - p[0] <= SPAN);
+    const span = Math.min(SPAN, Math.max(30000, now - t0));       // até 3 min; no começo, só o que já existe
+    $(id + '-l').textContent = 'há ' + idade(span);
+    arr.splice(0, arr.length - pts.length);
+    $(nowId).textContent = pts.length ? br(pts[pts.length - 1][1]) : '—';
+    if (pts.length < 2) { $(rangeId).textContent = 'aguardando dados…'; return; }
+    const lo = Math.min(...pts.map(p => p[1])), hi = Math.max(...pts.map(p => p[1])), rg = (hi - lo) || 1;
+    $(rangeId).textContent = `menor ${br(lo)} · maior ${br(hi)}`;
+    g.strokeStyle = color; g.lineWidth = 2.5; g.lineJoin = 'round'; g.beginPath();
+    pts.forEach((p, i) => { const x = W - (now - p[0]) / span * W, y = H - 10 - (p[1] - lo) / rg * (H - 20); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+  }
+
+  // ── luzes de conexão ───────────────────────────────────────────────────────
+  function luzes() {
+    $('lt-conn').className = 'light ' + (connOk ? 'ok' : 'bad');
+    $('lt-conn-t').textContent = connOk ? 'Recebendo ao vivo' : 'Reconectando…';
+    const ok = devState === 'online';
+    $('lt-dev').className = 'light ' + (ok ? 'ok' : (devState === 'connecting' ? '' : 'bad'));
+    $('lt-dev-t').textContent = { online: 'Máquina conectada', offline: 'MÁQUINA SEM COMUNICAÇÃO', connecting: 'Conectando à máquina…', idle: 'Sem dados configurados', disabled: 'Desativada' }[devState] || devState;
+  }
+  function setDev(s) { devState = s; dirty = true; luzes(); }
+
+  // ── conexão em tempo real ──────────────────────────────────────────────────
+  let retry = 1000;
+  function connect() {
+    const ws = new WebSocket(API.replace(/^http/, 'ws') + '/v1/ws?device=' + encodeURIComponent(DEVICE) + '&api_key=' + encodeURIComponent(KEY));
+    ws.onopen = () => { retry = 1000; connOk = true; dirty = true; luzes(); };
+    ws.onmessage = m => {
+      const d = JSON.parse(m.data); lastMsg = Date.now();
+      if (d.type === 'snapshot') { (d.values || []).forEach(setTag); const s = d.devices && d.devices[DEVICE]; if (s) setDev(s.state); }
+      else if (d.type === 'value') { setTag(d); addFeed(d); count++; $('cnt').textContent = count.toLocaleString('pt-BR'); pulse(); }
+      else if (d.type === 'device') setDev(d.state);
+    };
+    ws.onclose = () => { connOk = false; dirty = true; luzes(); setTimeout(connect, retry); retry = Math.min(retry * 2, 10000); };
+    ws.onerror = () => ws.close();
+  }
+  luzes(); connect();
+
+  async function info() {
+    try {
+      const r = await fetch(API + '/v1/devices/' + encodeURIComponent(DEVICE), { headers: { 'X-API-Key': KEY } });
+      if (!r.ok) return; const d = await r.json();
+      $('title').textContent = (d.name || d.id) + ' — ao vivo';
+      $('lat').textContent = `Lendo ${d.tag_count} informações da máquina` + (d.status.latency_ms != null ? ` · resposta da máquina em ${Math.round(d.status.latency_ms)} milésimos de segundo` : '');
+    } catch (e) { /* offline: as luzes já mostram */ }
+  }
+  info(); setInterval(info, 4000);
+  setInterval(() => { dirty = true; }, 1000);
+  (function loop() { render(); requestAnimationFrame(loop); })();
+
+  // ── interações ─────────────────────────────────────────────────────────────
+  if (q.get('guia') === '1') $('guia').classList.add('open');
+  $('btn-guia').onclick = () => $('guia').classList.add('open');
+  $('guia-x').onclick = () => $('guia').classList.remove('open');
+  $('tech').onclick = () => { const on = $('feedbox').classList.toggle('tech'); $('tech').textContent = on ? 'Voltar para a explicação simples' : 'Mostrar como o sistema recebe (para quem é de TI)'; };
+  if (safe.get('c_intro_off') === '1') $('intro').style.display = 'none';
+  $('intro-x').onclick = () => { $('intro').style.display = 'none'; safe.set('c_intro_off', '1'); };
+})();
+</script>
+</body>
+</html>

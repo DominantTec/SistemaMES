@@ -4,7 +4,10 @@ import math
 import time as _time
 import pandas as pd
 
-from api.services.db import run_query, run_query_update, run_query_insert
+from api.services.db import (
+    run_query, run_query_update, run_query_insert,
+    run_query_telemetria, run_query_telemetria_insert,
+)
 
 
 # =========================
@@ -47,301 +50,7 @@ def _mark_meta_dirty() -> None:
     _meta_dirty = True
 
 
-# ─── Schema auto-migration ──────────────────────────────────────────────────
-_schema_ensured = False
-
-def _ensure_schema():
-    """Cria tabela e colunas novas se ainda não existirem (idempotente)."""
-    global _schema_ensured
-    if _schema_ensured:
-        return
-    try:
-        run_query_update("""
-            IF NOT EXISTS (
-                SELECT * FROM sys.objects
-                WHERE object_id = OBJECT_ID(N'dbo.tb_config_producao_teorica') AND type = 'U'
-            )
-            BEGIN
-                CREATE TABLE dbo.tb_config_producao_teorica (
-                    id_ihm              INT  PRIMARY KEY,
-                    nu_producao_teorica INT  NOT NULL DEFAULT 0,
-                    dt_updated          DATETIME DEFAULT GETDATE()
-                )
-            END
-        """)
-        for col_def in [
-            ("nu_meta_turno_atual",      "INT  NOT NULL DEFAULT 0"),
-            ("nu_pecas_proximos_turnos", "INT  NOT NULL DEFAULT 0"),
-            ("dt_fim_turno_calculado",   "DATETIME NULL"),
-            ("nu_produzido",             "INT  NOT NULL DEFAULT 0"),
-            ("nu_refugo",                "INT  NOT NULL DEFAULT 0"),
-        ]:
-            run_query_update(f"""
-                IF NOT EXISTS (
-                    SELECT * FROM sys.columns
-                    WHERE object_id = OBJECT_ID('dbo.tb_ordem_producao')
-                      AND name = '{col_def[0]}'
-                )
-                    ALTER TABLE dbo.tb_ordem_producao ADD {col_def[0]} {col_def[1]}
-            """)
-        # tb_peca já existe no init.sql — adiciona colunas que faltam
-        run_query_update("""
-            IF NOT EXISTS (
-                SELECT * FROM sys.columns
-                WHERE object_id = OBJECT_ID('dbo.tb_peca') AND name = 'id_linha_producao'
-            )
-                ALTER TABLE dbo.tb_peca ADD id_linha_producao INT NULL
-        """)
-        run_query_update("""
-            IF NOT EXISTS (
-                SELECT * FROM sys.columns
-                WHERE object_id = OBJECT_ID('dbo.tb_peca') AND name = 'nu_meta'
-            )
-                ALTER TABLE dbo.tb_peca ADD nu_meta INT NOT NULL DEFAULT 0
-        """)
-        # tb_peca_rota
-        run_query_update("""
-            IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'dbo.tb_peca_rota') AND type = 'U')
-            BEGIN
-                CREATE TABLE dbo.tb_peca_rota (
-                    id_rota             INT IDENTITY(1,1) PRIMARY KEY,
-                    id_peca             INT NOT NULL,
-                    id_ihm              INT NOT NULL,
-                    nu_ordem            INT NOT NULL DEFAULT 0,
-                    nu_producao_teorica INT NOT NULL DEFAULT 0
-                )
-            END
-        """)
-        # adiciona nu_producao_teorica se a tabela já existia sem ela
-        run_query_update("""
-            IF NOT EXISTS (
-                SELECT * FROM sys.columns
-                WHERE object_id = OBJECT_ID('dbo.tb_peca_rota') AND name = 'nu_producao_teorica'
-            )
-                ALTER TABLE dbo.tb_peca_rota ADD nu_producao_teorica INT NOT NULL DEFAULT 0
-        """)
-        # id_peca column in tb_ordem_producao
-        run_query_update("""
-            IF NOT EXISTS (
-                SELECT * FROM sys.columns
-                WHERE object_id = OBJECT_ID('dbo.tb_ordem_producao') AND name = 'id_peca'
-            )
-                ALTER TABLE dbo.tb_ordem_producao ADD id_peca INT NULL
-        """)
-        # tx_tipo_maquina em tb_ihm
-        run_query_update("""
-            IF NOT EXISTS (
-                SELECT * FROM sys.columns
-                WHERE object_id = OBJECT_ID('dbo.tb_ihm') AND name = 'tx_tipo_maquina'
-            )
-                ALTER TABLE dbo.tb_ihm ADD tx_tipo_maquina NVARCHAR(120) NULL
-        """)
-        # nu_meta_turno em tb_ihm — meta calculada pelo PCP para o turno atual
-        run_query_update("""
-            IF NOT EXISTS (
-                SELECT * FROM sys.columns
-                WHERE object_id = OBJECT_ID('dbo.tb_ihm') AND name = 'nu_meta_turno'
-            )
-                ALTER TABLE dbo.tb_ihm ADD nu_meta_turno INT NOT NULL DEFAULT 0
-        """)
-        # nu_meta_ativo em tb_ihm — contribuição das OPs ativas no momento (usado para delta acumulativo)
-        run_query_update("""
-            IF NOT EXISTS (
-                SELECT * FROM sys.columns
-                WHERE object_id = OBJECT_ID('dbo.tb_ihm') AND name = 'nu_meta_ativo'
-            )
-                ALTER TABLE dbo.tb_ihm ADD nu_meta_ativo INT NOT NULL DEFAULT 0
-        """)
-        # nu_meta_manual em tb_ihm — meta configurada manualmente (usada no módulo base, sem OPs)
-        run_query_update("""
-            IF NOT EXISTS (
-                SELECT * FROM sys.columns
-                WHERE object_id = OBJECT_ID('dbo.tb_ihm') AND name = 'nu_meta_manual'
-            )
-                ALTER TABLE dbo.tb_ihm ADD nu_meta_manual INT NOT NULL DEFAULT 0
-        """)
-        # nu_qtd_words em tb_registrador — nº de words Modbus por registrador
-        # (1 = WORD 16 bits; 2 = REAL/DWORD 32 bits, ex.: telemetria da Tração e Flexão)
-        run_query_update("""
-            IF NOT EXISTS (
-                SELECT * FROM sys.columns
-                WHERE object_id = OBJECT_ID('dbo.tb_registrador') AND name = 'nu_qtd_words'
-            )
-                ALTER TABLE dbo.tb_registrador ADD nu_qtd_words INT NOT NULL DEFAULT 1
-        """)
-        # nu_divisor em tb_registrador — divisor de escala aplicado ao valor lido
-        # (default 1 = sem escala; ex.: AS300 guarda desloc x100 -> nu_divisor=100 grava 4,00 mm)
-        run_query_update("""
-            IF NOT EXISTS (
-                SELECT * FROM sys.columns
-                WHERE object_id = OBJECT_ID('dbo.tb_registrador') AND name = 'nu_divisor'
-            )
-                ALTER TABLE dbo.tb_registrador ADD nu_divisor DECIMAL(18,4) NOT NULL DEFAULT 1
-        """)
-        # tb_op_distribuicao – split de produção entre máquinas do mesmo tipo
-        run_query_update("""
-            IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'dbo.tb_op_distribuicao') AND type = 'U')
-            BEGIN
-                CREATE TABLE dbo.tb_op_distribuicao (
-                    id_distribuicao  INT IDENTITY(1,1) PRIMARY KEY,
-                    id_ordem         INT            NOT NULL,
-                    id_ihm           INT            NOT NULL,
-                    tx_tipo_maquina  NVARCHAR(120)  NOT NULL,
-                    nu_percentual    DECIMAL(5,2)   NOT NULL DEFAULT 100.0,
-                    CONSTRAINT UQ_op_dist UNIQUE (id_ordem, id_ihm, tx_tipo_maquina)
-                )
-            END
-        """)
-        # tb_turno_modelo – template semanal de turnos (raramente muda)
-        run_query_update("""
-            IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'dbo.tb_turno_modelo') AND type = 'U')
-            BEGIN
-                CREATE TABLE dbo.tb_turno_modelo (
-                    id_modelo           INT IDENTITY(1,1) PRIMARY KEY,
-                    tx_nome             NVARCHAR(120) NOT NULL,
-                    id_linha_producao   INT NOT NULL,
-                    nu_dia_semana       INT NOT NULL,
-                    tm_inicio           TIME NOT NULL,
-                    tm_fim              TIME NOT NULL,
-                    bl_ativo            BIT NOT NULL DEFAULT 1,
-                    dt_created_at       DATETIME2 DEFAULT GETDATE()
-                )
-            END
-        """)
-        # tb_turno_ocorrencia – eventos reais de turno (agendado → em_andamento → finalizado)
-        run_query_update("""
-            IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'dbo.tb_turno_ocorrencia') AND type = 'U')
-            BEGIN
-                CREATE TABLE dbo.tb_turno_ocorrencia (
-                    id_ocorrencia         INT IDENTITY(1,1) PRIMARY KEY,
-                    id_modelo             INT NULL,
-                    id_linha_producao     INT NOT NULL,
-                    tx_nome               NVARCHAR(120) NOT NULL,
-                    dt_inicio             DATETIME2 NOT NULL,
-                    dt_fim                DATETIME2 NOT NULL,
-                    dt_real_inicio        DATETIME2 NULL,
-                    dt_real_fim           DATETIME2 NULL,
-                    tx_status             NVARCHAR(20) NOT NULL DEFAULT 'agendado',
-                    nu_meta               INT NOT NULL DEFAULT 0,
-                    nu_produzido          INT NOT NULL DEFAULT 0,
-                    nu_pendente_recebido  INT NOT NULL DEFAULT 0,
-                    dt_created_at         DATETIME2 DEFAULT GETDATE()
-                )
-            END
-        """)
-        run_query_update("""
-            IF NOT EXISTS (SELECT * FROM sys.indexes
-                           WHERE object_id = OBJECT_ID('dbo.tb_turno_ocorrencia')
-                             AND name = 'IX_ocorrencia_linha_status')
-                CREATE INDEX IX_ocorrencia_linha_status
-                    ON dbo.tb_turno_ocorrencia(id_linha_producao, tx_status)
-        """)
-        run_query_update("""
-            IF NOT EXISTS (SELECT * FROM sys.indexes
-                           WHERE object_id = OBJECT_ID('dbo.tb_turno_ocorrencia')
-                             AND name = 'IX_ocorrencia_inicio')
-                CREATE INDEX IX_ocorrencia_inicio
-                    ON dbo.tb_turno_ocorrencia(dt_inicio)
-        """)
-        # ── Relação N:N entre turno-modelo e linha-de-produção ────────────────
-        # Um turno pode ter várias linhas; uma linha pode ter vários turnos.
-        run_query_update("""
-            IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'dbo.tb_turno_modelo_linha') AND type = 'U')
-            BEGIN
-                CREATE TABLE dbo.tb_turno_modelo_linha (
-                    id_vmlink         INT IDENTITY(1,1) PRIMARY KEY,
-                    id_modelo         INT NOT NULL,
-                    id_linha_producao INT NOT NULL,
-                    CONSTRAINT UQ_turno_modelo_linha UNIQUE (id_modelo, id_linha_producao)
-                )
-            END
-        """)
-        run_query_update("""
-            IF NOT EXISTS (SELECT * FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.tb_turno_modelo_linha') AND name = 'IX_vmlink_modelo')
-                CREATE INDEX IX_vmlink_modelo ON dbo.tb_turno_modelo_linha(id_modelo)
-        """)
-        # Migra registros existentes → junction table (idempotente)
-        run_query_update("""
-            INSERT INTO dbo.tb_turno_modelo_linha (id_modelo, id_linha_producao)
-            SELECT m.id_modelo, m.id_linha_producao
-            FROM dbo.tb_turno_modelo m
-            WHERE m.id_linha_producao IS NOT NULL
-              AND NOT EXISTS (
-                SELECT 1 FROM dbo.tb_turno_modelo_linha l
-                WHERE l.id_modelo = m.id_modelo AND l.id_linha_producao = m.id_linha_producao
-              )
-        """)
-        # Torna id_linha_producao nullable (campo mantido para compatibilidade, lógica migrada para junction)
-        run_query_update("""
-            IF EXISTS (
-                SELECT 1 FROM sys.columns
-                WHERE object_id = OBJECT_ID('dbo.tb_turno_modelo')
-                  AND name = 'id_linha_producao' AND is_nullable = 0
-            )
-                ALTER TABLE dbo.tb_turno_modelo ALTER COLUMN id_linha_producao INT NULL
-        """)
-        # Migra dt_created_at de SYSUTCDATETIME() → GETDATE() para alinhar com
-        # datetime.now() (hora local do servidor) e evitar exclusão de dados recentes.
-        run_query_update("""
-            IF NOT EXISTS (
-                SELECT 1 FROM sys.default_constraints
-                WHERE name = 'DF_tb_log_registrador_created'
-                  AND definition = '(getdate())'
-            )
-            BEGIN
-                IF EXISTS (
-                    SELECT 1 FROM sys.default_constraints
-                    WHERE name = 'DF_tb_log_registrador_created'
-                )
-                    ALTER TABLE dbo.tb_log_registrador
-                        DROP CONSTRAINT DF_tb_log_registrador_created
-
-                ALTER TABLE dbo.tb_log_registrador
-                    ADD CONSTRAINT DF_tb_log_registrador_created
-                    DEFAULT (GETDATE()) FOR dt_created_at
-            END
-        """)
-        # Migra registros antigos com timestamp UTC para hora local.
-        # Logs gravados com SYSUTCDATETIME() ficam ~3h à frente de GETDATE();
-        # a condição WHERE garante idempotência: só converte se ainda estiver no futuro.
-        run_query_update("""
-            UPDATE dbo.tb_log_registrador
-            SET dt_created_at = DATEADD(
-                second,
-                DATEDIFF(second, SYSUTCDATETIME(), GETDATE()),
-                dt_created_at
-            )
-            WHERE dt_created_at > DATEADD(second, 30, GETDATE())
-        """)
-        # tb_op_peca_producao – rastreamento individual de peças por OP
-        run_query_update("""
-            IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'dbo.tb_op_peca_producao') AND type = 'U')
-            BEGIN
-                CREATE TABLE dbo.tb_op_peca_producao (
-                    id_peca_producao  INT IDENTITY(1,1) PRIMARY KEY,
-                    id_ordem          INT NOT NULL,
-                    nu_peca           INT NOT NULL,
-                    nu_etapas_total   INT NOT NULL,
-                    nu_etapa_atual    INT NOT NULL,
-                    nu_etapa_erro     INT NULL,
-                    CONSTRAINT UQ_op_peca UNIQUE (id_ordem, nu_peca)
-                )
-            END
-        """)
-        run_query_update("""
-            IF NOT EXISTS (SELECT * FROM sys.indexes
-                           WHERE object_id = OBJECT_ID('dbo.tb_op_peca_producao')
-                             AND name = 'IX_peca_prod_ordem_etapa')
-                CREATE INDEX IX_peca_prod_ordem_etapa
-                    ON dbo.tb_op_peca_producao(id_ordem, nu_etapa_atual)
-                    WHERE nu_etapa_erro IS NULL
-        """)
-        _schema_ensured = True
-    except Exception:
-        pass  # não travar se o banco ainda não estiver disponível
-
 def get_machines_by_line_df(line_id: int):
-    _ensure_schema()
     df = run_query("""
         SELECT id_ihm, tx_name, COALESCE(tx_tipo_maquina, '') AS tx_tipo_maquina,
                COALESCE(nu_meta_manual, 0) AS nu_meta_manual
@@ -352,20 +61,36 @@ def get_machines_by_line_df(line_id: int):
     return df
 
 
-def get_machine_timeline(machine_id: int, data_inicio: Optional[Any] = None, data_fim: Optional[Any] = None):
-    """Retorna a linha do tempo de uma IHM filtrada no tempo ou não."""
-    if not data_inicio or not data_fim:
-        df_registradores = run_query("""
-            SELECT * FROM tb_log_registrador
-            WHERE id_ihm = :id
+def get_machine_timeline(machine_id: int, data_inicio: Optional[Any] = None, data_fim: Optional[Any] = None,
+                         colunas: Optional[Any] = None):
+    """Retorna a linha do tempo de uma IHM filtrada no tempo ou não.
+
+    `colunas` (opcional): nomes (tx_descricao) dos registradores que o chamador realmente usa.
+    Sem isso a consulta traz TODAS as leituras do período — com o coletor gravando ~100 linhas/s
+    isso são milhões de linhas por dia (15-20 s e >2 GB de RAM só para calcular o OEE).
+    """
+    filtro_ids = ""
+    params_ids: Dict[str, Any] = {}
+    if colunas:
+        _df_ids = run_query("""
+            SELECT id_registrador, tx_descricao FROM tb_registrador WHERE id_ihm = :id
         """, {"id": machine_id})
+        _ids = [int(i) for i, d in zip(_df_ids["id_registrador"], _df_ids["tx_descricao"]) if d in set(colunas)]
+        filtro_ids = " AND id_registrador = ANY(:ids_col)"
+        params_ids = {"ids_col": _ids or [-1]}
+
+    if not data_inicio or not data_fim:
+        df_registradores = run_query_telemetria(f"""
+            SELECT * FROM tb_log_registrador
+            WHERE id_ihm = :id{filtro_ids}
+        """, {"id": machine_id, **params_ids})
     else:
-        df_registradores = run_query("""
+        df_registradores = run_query_telemetria(f"""
             SELECT * FROM tb_log_registrador
             WHERE id_ihm = :id
               AND dt_created_at >= :data_inicio
-              AND dt_created_at <= :data_fim
-        """, {"id": machine_id, "data_inicio": data_inicio, "data_fim": data_fim})
+              AND dt_created_at <= :data_fim{filtro_ids}
+        """, {"id": machine_id, "data_inicio": data_inicio, "data_fim": data_fim, **params_ids})
 
     df_ihms = run_query("""
         SELECT id_ihm, tx_name
@@ -377,7 +102,7 @@ def get_machine_timeline(machine_id: int, data_inicio: Optional[Any] = None, dat
         FROM tb_registrador
     """)
 
-    if len(df_registradores) > 2:
+    if len(df_registradores) > (0 if colunas else 2):
         df_registradores = df_registradores.merge(df_ihms, how="left", on="id_ihm")
         df_registradores = df_registradores.merge(df_depara_registradores, how="left", on="id_registrador")
 
@@ -425,7 +150,6 @@ def get_machine_timeline(machine_id: int, data_inicio: Optional[Any] = None, dat
 def get_machine_shifts(machine_id: int, data_inicio: Optional[Any] = None, data_fim: Optional[Any] = None):
     """Usando o id de uma IHM, retorna os turnos de uma linha de produção filtrado por data ou não.
     Tenta tb_turno_ocorrencia primeiro; fallback para tb_turnos (OEE legado)."""
-    _ensure_schema()
 
     # Busca linha da máquina
     df_ihm_linha = run_query("""
@@ -479,7 +203,6 @@ def get_machine_shifts(machine_id: int, data_inicio: Optional[Any] = None, data_
 
 def _get_peca_from_config(line_id: int, produced: int) -> Optional[str]:
     """Retorna o nome da peça atual para uma linha com base nas peças configuradas e na produção do turno."""
-    _ensure_schema()
     df = run_query("""
         SELECT tx_name, COALESCE(nu_meta, 0) AS nu_meta
         FROM dbo.tb_peca
@@ -523,41 +246,29 @@ def get_possible_pieces(machine_id: int) -> list:
 def get_selected_piece(machine_id: int, data_ref: Optional[Any] = None) -> str:
     """Retorna a peça seleciona antes da data informada."""
     try:
+        reg_id = _resolve_registrador_id(machine_id, "modelo_peça")
+        if reg_id is None:
+            return "PEÇA TEMP"
+
         if not data_ref:
-            cod_peca = run_query("""
-                SELECT *
-                FROM tb_log_registrador
-                WHERE id_registrador = (
-                    SELECT id_registrador
-                    FROM tb_registrador
-                    WHERE id_ihm = :id AND tx_descricao='modelo_peça'
-                )
-                ORDER BY dt_created_at DESC
-            """, {"id": machine_id})["nu_valor_bruto"].tolist()[0]
-
-            resultado = run_query("""
-                SELECT tx_peca
-                FROM tb_depara_peca
-                WHERE id_ihm = :id AND nu_cod_peca = :nu_cod_peca
-            """, {"id": machine_id, "nu_cod_peca": cod_peca})["tx_peca"].tolist()
+            df = run_query_telemetria("""
+                SELECT nu_valor_bruto FROM tb_log_registrador
+                WHERE id_registrador = :reg
+                ORDER BY dt_created_at DESC LIMIT 1
+            """, {"reg": reg_id})
         else:
-            cod_peca = run_query("""
-                SELECT *
-                FROM tb_log_registrador
-                WHERE id_registrador = (
-                    SELECT id_registrador
-                    FROM tb_registrador
-                    WHERE id_ihm = :id AND tx_descricao='modelo_peça'
-                )
-                  AND dt_created_at <= :data
-                ORDER BY dt_created_at DESC
-            """, {"id": machine_id, "data": data_ref})["nu_valor_bruto"].tolist()[0]
+            df = run_query_telemetria("""
+                SELECT nu_valor_bruto FROM tb_log_registrador
+                WHERE id_registrador = :reg AND dt_created_at <= :data
+                ORDER BY dt_created_at DESC LIMIT 1
+            """, {"reg": reg_id, "data": data_ref})
 
-            resultado = run_query("""
-                SELECT tx_peca
-                FROM tb_depara_peca
-                WHERE id_ihm = :id AND nu_cod_peca = :nu_cod_peca
-            """, {"id": machine_id, "nu_cod_peca": cod_peca})["tx_peca"].tolist()
+        cod_peca = df["nu_valor_bruto"].tolist()[0]
+        resultado = run_query("""
+            SELECT tx_peca
+            FROM tb_depara_peca
+            WHERE id_ihm = :id AND nu_cod_peca = :nu_cod_peca
+        """, {"id": machine_id, "nu_cod_peca": cod_peca})["tx_peca"].tolist()
 
         return "PEÇA TEMP" if resultado == [] else resultado[0]
     except Exception:
@@ -569,31 +280,22 @@ def get_meta(machine_id: int, data_ref: Optional[Any] = None) -> int:
     Ignora valores zero — a IHM real retorna 0 no registrador de meta,
     e o valor correto é sempre o último definido pelo usuário via UI."""
     try:
+        reg_id = _resolve_registrador_id(machine_id, "meta")
+        if reg_id is None:
+            raise ValueError("sem registrador de meta")
+
         if not data_ref:
-            resultado = run_query("""
-                SELECT *
-                FROM tb_log_registrador
-                WHERE id_registrador = (
-                    SELECT id_registrador
-                    FROM tb_registrador
-                    WHERE id_ihm = :id AND tx_descricao='meta'
-                )
-                  AND nu_valor_bruto > 0
-                ORDER BY dt_created_at DESC
-            """, {"id": machine_id})
+            resultado = run_query_telemetria("""
+                SELECT nu_valor_bruto FROM tb_log_registrador
+                WHERE id_registrador = :reg AND nu_valor_bruto > 0
+                ORDER BY dt_created_at DESC LIMIT 1
+            """, {"reg": reg_id})
         else:
-            resultado = run_query("""
-                SELECT *
-                FROM tb_log_registrador
-                WHERE id_registrador = (
-                    SELECT id_registrador
-                    FROM tb_registrador
-                    WHERE id_ihm = :id AND tx_descricao='meta'
-                )
-                  AND dt_created_at <= :data
-                  AND nu_valor_bruto > 0
-                ORDER BY dt_created_at DESC
-            """, {"id": machine_id, "data": data_ref})
+            resultado = run_query_telemetria("""
+                SELECT nu_valor_bruto FROM tb_log_registrador
+                WHERE id_registrador = :reg AND dt_created_at <= :data AND nu_valor_bruto > 0
+                ORDER BY dt_created_at DESC LIMIT 1
+            """, {"reg": reg_id, "data": data_ref})
 
         return int(resultado["nu_valor_bruto"].tolist()[0])
     except Exception:
@@ -680,6 +382,11 @@ def _get_current_shift_window(machine_id: int, agora: datetime):
     return datetime.combine(agora.date(), time(0, 0)), agora
 
 
+# Registradores que o cálculo de OEE realmente lê (ver get_metrics_machine).
+_METRICS_TAGS = ("status_maquina", "operador", "manutentor", "engenheiro",
+                 "produzido", "reprovado", "total_produzido")
+
+
 def get_metrics_machine(machine_id: int, data_inicio: Optional[Any] = None, data_fim: Optional[Any] = None) -> Dict[str, Any]:
     """Retorna as principais informações de uma IHM para o turno atual (ou período informado)."""
     try:
@@ -699,7 +406,8 @@ def get_metrics_machine(machine_id: int, data_inicio: Optional[Any] = None, data
         # Limita os registros a agora — registros futuros (init.sql com timestamps
         # adiantados) criariam intervalos negativos de produção.
         data_fim_registros = min(shift_fim_ref, agora)
-        df_registradores = get_machine_timeline(machine_id, data_inicio=shift_inicio, data_fim=data_fim_registros)
+        df_registradores = get_machine_timeline(machine_id, data_inicio=shift_inicio, data_fim=data_fim_registros,
+                                                colunas=_METRICS_TAGS)
         df_shifts        = get_machine_shifts(machine_id,   data_inicio=shift_inicio, data_fim=shift_fim_ref)
 
         # Remove linhas sem status (registros de meta/peça salvos pela UI)
@@ -823,31 +531,6 @@ def get_metrics_machine(machine_id: int, data_inicio: Optional[Any] = None, data
         }
 
 
-def get_alerts_ihm(id_ihm: int, data_inicio: Optional[Any] = None, data_fim: Optional[Any] = None) -> List[Dict[str, Any]]:
-    """Retorna mudanças de status e motivo de parada de uma IHM."""
-    params: Dict[str, Any] = {"id_ihm": id_ihm}
-    filtro_data = ""
-    if data_inicio and data_fim:
-        filtro_data = "AND lr.dt_created_at >= :data_inicio AND lr.dt_created_at <= :data_fim"
-        params["data_inicio"] = data_inicio
-        params["data_fim"] = data_fim
-
-    df = run_query(f"""
-        SELECT TOP 50
-            lr.dt_created_at,
-            r.tx_descricao,
-            lr.nu_valor_bruto
-        FROM dbo.tb_log_registrador lr
-        JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-        WHERE lr.id_ihm = :id_ihm
-          AND r.tx_descricao IN ('status_maquina', 'motivo_parada')
-          {filtro_data}
-        ORDER BY lr.dt_created_at DESC
-    """, params)
-
-    return df.to_dict(orient="records")
-
-
 # =========================
 # DETALHE DE MÁQUINA
 # =========================
@@ -872,15 +555,13 @@ def get_historico_turnos_machine(machine_id: int, n: int = 7) -> list:
 
         oldest = df_shifts["dt_inicio"].min()
 
-        df_logs = run_query("""
-            SELECT lr.dt_created_at, lr.nu_valor_bruto
-            FROM dbo.tb_log_registrador lr
-            JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-            WHERE lr.id_ihm = :id
-              AND r.tx_descricao = 'status_maquina'
-              AND lr.dt_created_at >= :oldest
-            ORDER BY lr.dt_created_at
-        """, {"id": machine_id, "oldest": oldest})
+        reg_id = _resolve_registrador_id(machine_id, "status_maquina")
+        df_logs = run_query_telemetria("""
+            SELECT dt_created_at, nu_valor_bruto
+            FROM tb_log_registrador
+            WHERE id_registrador = :reg AND dt_created_at >= :oldest
+            ORDER BY dt_created_at
+        """, {"reg": reg_id, "oldest": oldest}) if reg_id is not None else pd.DataFrame(columns=["dt_created_at", "nu_valor_bruto"])
 
         result = []
         for _, shift in df_shifts.iterrows():
@@ -936,6 +617,71 @@ def _is_ensaio(tipo: Optional[str]) -> bool:
     return any(k in t for k in _ENSAIO_KEYS)
 
 
+def _get_registrador_snapshot_recente(machine_id: int, horas: int = 6) -> pd.DataFrame:
+    """Telemetria recente (últimas `horas`) de todos os registradores de uma IHM,
+    com o label (`tx_descricao`) de cada um — usada pelas telas de tipo de máquina
+    (ensaio, forno, extrusora), que hoje fazem exatamente a mesma consulta.
+
+    tb_registrador (labels) fica no SQL Server; tb_log_registrador (telemetria) no
+    Postgres/TimescaleDB — bancos diferentes, então o JOIN que existia numa query só
+    vira duas consultas + merge em pandas (mesmo padrão de get_machine_timeline).
+    Devolve as mesmas 3 colunas (dt_created_at, nu_valor_bruto, tx_descricao) que a
+    query original em T-SQL devolvia, pra não mexer no pivot/parsing de cada função.
+    """
+    df_regs = run_query("""
+        SELECT id_registrador, tx_descricao
+        FROM tb_registrador
+        WHERE id_ihm = :id
+    """, {"id": machine_id})
+    labels = dict(zip(df_regs["id_registrador"].astype(int), df_regs["tx_descricao"]))
+
+    df = run_query_telemetria("""
+        SELECT dt_created_at, nu_valor_bruto, id_registrador
+        FROM tb_log_registrador
+        WHERE id_ihm = :id
+          AND dt_created_at >= now() - (:horas || ' hours')::interval
+        ORDER BY dt_created_at
+    """, {"id": machine_id, "horas": horas})
+
+    if not df.empty:
+        df["tx_descricao"] = df["id_registrador"].astype(int).map(labels)
+        df = df[["dt_created_at", "nu_valor_bruto", "tx_descricao"]]
+    return df
+
+
+def _resolve_registrador_id(machine_id: int, tx_descricao: str) -> Optional[int]:
+    """id_registrador de UM registrador de UMA IHM (SQL Server, tb_registrador).
+    Passo 1 do padrão "resolve no SQL Server, filtra telemetria no Postgres" — usado
+    por toda função que hoje faz `WHERE id_registrador = (SELECT ... tb_registrador)`
+    como subquery correlacionada (não dá mais, tb_log_registrador virou outro banco)."""
+    df = run_query("""
+        SELECT id_registrador FROM tb_registrador
+        WHERE id_ihm = :id AND tx_descricao = :desc
+    """, {"id": machine_id, "desc": tx_descricao})
+    return int(df.iloc[0]["id_registrador"]) if not df.empty else None
+
+
+def _resolve_registradores_por_ihm(machine_ids: List[int], tx_descricao: str) -> Dict[int, int]:
+    """id_registrador de um mesmo tx_descricao, para VÁRIAS IHMs de uma vez (SQL
+    Server) — cada IHM tem sua própria linha em tb_registrador, então o id muda por
+    máquina. Usado junto com DISTINCT ON (id_ihm) no Postgres pra buscar a última
+    leitura de todas as máquinas de uma linha numa query só, em vez de 1 query por
+    máquina em loop (mesmo espírito de get_overview_topbar)."""
+    if not machine_ids:
+        return {}
+    # tb_registrador não tem um jeito limpo de bind de lista pro SQL Server via
+    # text() (sem expanding bindparam) — como é uma tabela pequena de labels (não
+    # telemetria), busca por tx_descricao só e filtra os ids em pandas.
+    df = run_query("""
+        SELECT id_ihm, id_registrador FROM tb_registrador
+        WHERE tx_descricao = :desc
+    """, {"desc": tx_descricao})
+    if df.empty:
+        return {}
+    df = df[df["id_ihm"].astype(int).isin(machine_ids)]
+    return dict(zip(df["id_ihm"].astype(int), df["id_registrador"].astype(int))) if not df.empty else {}
+
+
 def get_ensaio_snapshot(machine_id: int) -> Optional[dict]:
     """Telemetria do ensaio mecânico (tração/flexão) para a tela específica do tipo.
 
@@ -945,14 +691,7 @@ def get_ensaio_snapshot(machine_id: int) -> Optional[dict]:
       - ensaios_janela: nº de rupturas na janela recente (macro)
     Retorna None se não houver dados.
     """
-    df = run_query("""
-        SELECT lr.dt_created_at, lr.nu_valor_bruto, r.tx_descricao
-        FROM dbo.tb_log_registrador lr
-        JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-        WHERE lr.id_ihm = :id
-          AND lr.dt_created_at >= DATEADD(HOUR, -6, GETDATE())
-        ORDER BY lr.dt_created_at
-    """, {"id": machine_id})
+    df = _get_registrador_snapshot_recente(machine_id)
     if df.empty:
         return None
 
@@ -1058,14 +797,7 @@ def get_forno_snapshot(machine_id: int) -> Optional[dict]:
       - taxa_c_min: derivada da temperatura (não é registrador: word Modbus é sem sinal)
     Retorna None se não houver dados.
     """
-    df = run_query("""
-        SELECT lr.dt_created_at, lr.nu_valor_bruto, r.tx_descricao
-        FROM dbo.tb_log_registrador lr
-        JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-        WHERE lr.id_ihm = :id
-          AND lr.dt_created_at >= DATEADD(HOUR, -6, GETDATE())
-        ORDER BY lr.dt_created_at
-    """, {"id": machine_id})
+    df = _get_registrador_snapshot_recente(machine_id)
     if df.empty:
         return None
 
@@ -1217,6 +949,483 @@ def get_forno_snapshot(machine_id: int) -> Optional[dict]:
             "ventoinha_on": ventoinha_on, "taxa_c_min": taxa}
 
 
+_EXTRUSORA_KEYS = ("extrusor", "acm")  # match em tx_tipo_maquina (sem acento/caixa)
+
+
+def _is_extrusora(tipo: Optional[str]) -> bool:
+    """True se o tipo de máquina for a Extrusora ACM (linha de painel composto de alumínio).
+
+    Exclui explicitamente a "Extrusora Bausano" (tipo distinto, ver `_is_bausano`) —
+    ambos os nomes contêm "extrusor", então sem essa exclusão as duas telas conflitariam.
+    """
+    if not tipo:
+        return False
+    t = str(tipo).lower()
+    return any(k in t for k in _EXTRUSORA_KEYS) and "bausano" not in t
+
+
+_EXTRUSORA_ETAPAS = {
+    0: "Parada",
+    1: "Aquecendo o canhão",
+    2: "Perfil pronto",
+    3: "Produzindo",
+    4: "Limpeza",
+    5: "Resfriando",
+}
+
+
+def get_extrusora_snapshot(machine_id: int) -> Optional[dict]:
+    """Telemetria da extrusora ACM para a tela específica do tipo.
+
+    Lê tb_log_registrador (gravado pelo coletor a partir do Modbus) e devolve:
+      - atual: últimos valores (zonas, acionamento, linha, ordem do PCP)
+      - curva: metragem produzida, velocidade da linha e tidey × tempo do turno corrente
+      - zonas: as 8 zonas do canhão com PV/SP (perfil térmico)
+      - etapas: segmentos para a linha do tempo
+
+    A metragem é a "quantidade" desta máquina: a meta do PCP é em metros, e é ela que o
+    CLP persegue. Retorna None se não houver dados.
+    """
+    df = _get_registrador_snapshot_recente(machine_id)
+    if df.empty:
+        return None
+
+    piv = (
+        df.pivot_table(index="dt_created_at", columns="tx_descricao",
+                       values="nu_valor_bruto", aggfunc="last")
+        .sort_index()
+    )
+
+    def serie(name):
+        return piv[name].ffill() if name in piv.columns else pd.Series(dtype=float)
+
+    ult = piv.iloc[-1]
+
+    def val(name, default=0.0):
+        v = ult.get(name)
+        return float(v) if v is not None and not pd.isna(v) else default
+
+    etapa = int(val("etapa"))
+    meta = val("meta")
+    produzido = val("produzido")
+    cortes = int(val("cortes"))
+    corte_len = val("corte_len", 3.0)
+
+    atual = {
+        "modo":            int(val("modo")),
+        "etapa":           etapa,
+        "etapa_label":     _EXTRUSORA_ETAPAS.get(etapa, "—"),
+        "ligado":          bool(val("ligado")),
+        "produzindo":      int(val("status_maquina")) == 49,
+        "dosador":         bool(val("dosador")),
+        "degasagem":       bool(val("degasagem")),
+        "limpeza":         bool(val("limpeza")),
+        "perfil_pronto":   bool(val("perfil_pronto")),
+        "pressao_bar":     round(val("pressao_bar"), 1),
+        "torque_ton":      round(val("torque_ton"), 1),
+        "corrente_a":      round(val("corrente_a"), 1),
+        "rosca_rpm":       round(val("rosca_rpm"), 1),
+        "dosador_rpm":     round(val("dosador_rpm"), 1),
+        "vazao_kg_h":      round(val("vazao_kg_h"), 0),
+        "tidey_pv_c":      round(val("tidey_pv_c"), 1),
+        "tidey_sp_c":      round(val("tidey_sp_c"), 1),
+        "vel_linha":       round(val("vel_linha"), 1),
+        "corte_len":       round(corte_len, 1),
+        "cortes":          cortes,
+        "metragem_total":  round(cortes * corte_len + val("metragem_atual"), 1),
+        "tempo_s":         round(val("tempo_s"), 0),
+        # ---- ordem vinda do PCP ----
+        "meta_m":          round(meta, 0),
+        "produzido_m":     round(produzido, 0),
+        "progresso_pct":   round(min(produzido / meta * 100, 100), 1) if meta else 0.0,
+        "restante_m":      round(max(meta - produzido, 0), 0),
+        "meta_atingida":   bool(val("meta_atingida")),
+        "origem_pcp":      bool(val("origem_pcp")),
+        "turno_ativo":     bool(val("turno_ativo")),
+        "turno_id":        int(val("turno_id")),
+    }
+
+    # Perfil térmico do canhão: 8 zonas PV/SP no instante atual
+    zonas = [{"n": i + 1,
+              "pv": round(val(f"zona{i + 1}_pv_c"), 1),
+              "sp": round(val(f"zona{i + 1}_sp_c"), 1)} for i in range(8)]
+
+    # Turno corrente: 'produzido' zera na borda de subida do turno, então a curva começa
+    # no último ponto em que ele caiu — mesma ideia do reset de tempo_s no forno.
+    prod_s = serie("produzido")
+    idx_ini = 0
+    if not prod_s.empty:
+        vals = list(prod_s.values)
+        for i in range(len(vals) - 1, 0, -1):
+            a, b = vals[i - 1], vals[i]
+            if a is None or b is None or pd.isna(a) or pd.isna(b):
+                continue
+            if float(b) < float(a):
+                idx_ini = min(i + 1, len(vals) - 1)
+                break
+
+    tempo = serie("tempo_s")
+    vel_s = serie("vel_linha")
+    tid_s = serie("tidey_pv_c")
+    etapa_s = serie("etapa")
+
+    def _f(s, i, dec=1):
+        if i >= len(s):
+            return None
+        v = s.iloc[i]
+        return round(float(v), dec) if v is not None and not pd.isna(v) else None
+
+    curva: List[Dict[str, Any]] = []
+    etapas: List[Dict[str, Any]] = []
+    t0 = None
+    for i in range(idx_ini, len(piv.index)):
+        ts = _f(tempo, i, 0)
+        if ts is None:
+            continue
+        if t0 is None:
+            t0 = ts
+        t_rel = round(ts - t0)
+        curva.append({
+            "t":         t_rel,
+            "produzido": _f(prod_s, i, 0),
+            "vel":       _f(vel_s, i, 1),
+            "tidey":     _f(tid_s, i, 1),
+        })
+        ev = _f(etapa_s, i, 0)
+        if ev is None:
+            continue
+        ei = int(ev)
+        if etapas and etapas[-1]["etapa"] == ei:
+            etapas[-1]["fim"] = t_rel
+        else:
+            etapas.append({"etapa": ei, "label": _EXTRUSORA_ETAPAS.get(ei, "—"),
+                           "inicio": t_rel, "fim": t_rel})
+
+    for i in range(len(etapas) - 1):
+        etapas[i]["fim"] = etapas[i + 1]["inicio"]
+    for e in etapas:
+        e["duracao"] = e["fim"] - e["inicio"]
+
+    if len(curva) > 400:
+        curva = curva[::(len(curva) // 400 + 1)]
+
+    return {"atual": atual, "curva": curva, "zonas": zonas, "etapas": etapas}
+
+
+_BAUSANO_KEYS = ("bausano",)  # match em tx_tipo_maquina (sem acento/caixa)
+
+
+def _is_bausano(tipo: Optional[str]) -> bool:
+    """True se o tipo de máquina for a Extrusora Bausano (perfil/tubo — 18 zonas, 2/4 motores)."""
+    if not tipo:
+        return False
+    t = str(tipo).lower()
+    return any(k in t for k in _BAUSANO_KEYS)
+
+
+_BAUSANO_ETAPAS = {
+    0: "Parado",
+    1: "Aquecendo o canhão",
+    2: "Perfil pronto",
+    3: "Produzindo",
+    4: "Alarme de parada",
+}
+
+
+def _bausano_alarm_events(serie_bool: pd.Series, tipo: str) -> List[Dict[str, Any]]:
+    """Detecta bordas de subida/descida num registrador booleano (0/1) já preenchido
+    (ffill) e devolve a lista de disparos {tipo, inicio, fim, duracao_s}. `fim` é None
+    se o alarme ainda estava ativo no fim da janela consultada.
+
+    Os 2 alarmes da Bausano (aviso/parada) são registradores 0/1 normais: o coletor já
+    grava uma linha em tb_log_registrador a cada mudança de valor (dedupe-on-change), então
+    "capturar toda vez que o alarme tocar" vira só isto — ler a série e diferenciar as
+    bordas, mesma técnica já usada por `get_ensaio_snapshot` (contagem de rupturas) e
+    `get_extrusora_snapshot` (início do turno corrente).
+    """
+    eventos: List[Dict[str, Any]] = []
+    if serie_bool.empty:
+        return eventos
+    s = serie_bool.fillna(0).astype(float)
+    ativo_desde = None
+    prev = 0.0
+    for ts, v in s.items():
+        if v >= 0.5 and prev < 0.5:
+            ativo_desde = ts
+        elif v < 0.5 and prev >= 0.5 and ativo_desde is not None:
+            dur = (ts - ativo_desde).total_seconds()
+            eventos.append({"tipo": tipo, "inicio": ativo_desde.isoformat(), "fim": ts.isoformat(),
+                             "duracao_s": round(dur, 1)})
+            ativo_desde = None
+        prev = v
+    if ativo_desde is not None:
+        eventos.append({"tipo": tipo, "inicio": ativo_desde.isoformat(), "fim": None, "duracao_s": None})
+    return eventos
+
+
+# com_alarmes=False pula a consulta de 24 h de alarmes (0,3-0,6 s): o gêmeo digital chama isto a cada
+# segundo e não usa a lista.
+def get_bausano_snapshot(machine_id: int, com_alarmes: bool = True) -> Optional[dict]:
+    """Telemetria da Extrusora Bausano (perfil/tubo) para a tela específica do tipo.
+
+    Lê tb_log_registrador (gravado pelo coletor a partir do Modbus) e devolve:
+      - atual: últimos valores (zonas, motores, pressão, força, tonelada, alarmes)
+      - motores/zonas: só os `num_motores`/`num_zonas` realmente ativos nesta instância
+      - alarmes_recentes: disparos de aviso/parada nas últimas 24h (ver `_bausano_alarm_events`)
+    Retorna None se não houver dados.
+
+    Roda a cada 2s via WS (`ws_machine_detail`) — por isso busca só a ÚLTIMA leitura de
+    cada registrador (DISTINCT ON, mesmo idioma de `get_overview_topbar`), em vez de 24h
+    de todos os ~55 registradores como antes. O gráfico por zona (que antes vinha daqui
+    como `curva`) agora é uma consulta própria, sob demanda: `get_bausano_zona_curva`.
+    """
+    df_regs = run_query("""
+        SELECT id_registrador, tx_descricao
+        FROM tb_registrador
+        WHERE id_ihm = :id
+    """, {"id": machine_id})
+    if df_regs.empty:
+        return None
+    labels = dict(zip(df_regs["id_registrador"].astype(int), df_regs["tx_descricao"]))
+
+    df_last = run_query_telemetria("""
+        SELECT DISTINCT ON (id_registrador) id_registrador, nu_valor_bruto
+        FROM tb_log_registrador
+        WHERE id_ihm = :id AND id_registrador = ANY(:ids)
+        ORDER BY id_registrador, dt_created_at DESC
+    """, {"id": machine_id, "ids": list(labels.keys())})
+    if df_last.empty:
+        return None
+
+    ult = dict(zip(df_last["id_registrador"].astype(int).map(labels), df_last["nu_valor_bruto"]))
+
+    def val(name, default=0.0):
+        v = ult.get(name)
+        return float(v) if v is not None and not pd.isna(v) else default
+
+    etapa = int(val("etapa"))
+    num_motores = int(val("num_motores", 4)) or 4
+    num_zonas = int(val("num_zonas", 18)) or 18
+
+    motores = [round(val(f"corrente_motor{i + 1}"), 1) for i in range(min(num_motores, 4))]
+    zonas = [{"n": i + 1,
+              "pv": round(val(f"zona{i + 1}_pv_c"), 1),
+              "sp": round(val(f"zona{i + 1}_sp_c"), 1)} for i in range(min(num_zonas, 18))]
+
+    atual = {
+        "etapa":           etapa,
+        "etapa_label":     _BAUSANO_ETAPAS.get(etapa, "—"),
+        "produzindo":      etapa == 3,
+        "aviso":           bool(val("alarme_aviso")),
+        "parada":          bool(val("alarme_parada")),
+        "num_motores":     num_motores,
+        "num_zonas":       num_zonas,
+        "pressao_bar":     round(val("pressao_cabeca_bar"), 1),
+        "forca_kn":        round(val("forca_kn"), 1),
+        "tonelada_atual":  round(val("tonelada_atual"), 2),
+        "tonelada_min":    round(val("tonelada_min"), 2),
+        "tonelada_max":    round(val("tonelada_max"), 2),
+        "tempo_s":         round(val("tempo_s"), 0),
+    }
+
+    # Grandezas que só existem quando o CLP publica o bloco do gêmeo digital (rotação, vazão,
+    # potência, ajustes aplicados). Ausentes -> None, e o twin estima a partir da corrente.
+    if "rpm_motor1" in ult:
+        atual["rpms"] = [round(val(f"rpm_motor{i + 1}"), 1) for i in range(min(num_motores, 4))]
+    for chave, tag in (("vazao_kg_h", "vazao_kg_h"), ("potencia_kw", "potencia_kw"),
+                       ("rpm_pct", "rpm_pct_aplicado")):
+        if tag in ult:
+            atual[chave] = round(val(tag), 1)
+    if "ajuste_sp_c" in ult:
+        atual["offset_c"] = round(val("ajuste_sp_c") - 50.0, 1)   # registrador com viés de 50 °C
+
+    # Alarmes recentes: janela de 24h, mas só das 2 séries booleanas de alarme
+    # (não os ~55 registradores) — leve o bastante pra rodar a cada 2s.
+    ids_alarme = [rid for rid, desc in labels.items() if desc in ("alarme_aviso", "alarme_parada")]
+    alarmes_recentes: List[Dict[str, Any]] = []
+    if ids_alarme and com_alarmes:
+        df_al = run_query_telemetria("""
+            SELECT dt_created_at, nu_valor_bruto, id_registrador
+            FROM tb_log_registrador
+            WHERE id_ihm = :id AND id_registrador = ANY(:ids)
+              AND dt_created_at >= now() - interval '24 hours'
+            ORDER BY dt_created_at
+        """, {"id": machine_id, "ids": ids_alarme})
+        if not df_al.empty:
+            df_al["tx_descricao"] = df_al["id_registrador"].astype(int).map(labels)
+            piv_al = (
+                df_al.pivot_table(index="dt_created_at", columns="tx_descricao",
+                                   values="nu_valor_bruto", aggfunc="last")
+                .sort_index()
+            )
+
+            def serie_al(name):
+                return piv_al[name].ffill() if name in piv_al.columns else pd.Series(dtype=float)
+
+            alarmes_recentes = (
+                _bausano_alarm_events(serie_al("alarme_aviso"), "aviso")
+                + _bausano_alarm_events(serie_al("alarme_parada"), "parada")
+            )
+            alarmes_recentes.sort(key=lambda e: e["inicio"], reverse=True)
+
+    return {"atual": atual, "motores": motores, "zonas": zonas,
+            "alarmes_recentes": alarmes_recentes[:20]}
+
+
+# Defaults visuais do painel de config de zona: aviso = SP+12 (mesmo delta que o mock
+# usa pro alarme real — AVISO_ZONA_DELTA em mock_clp_bausano.py), parada = SP+20 (margem
+# visual acima do aviso). São só o ponto de partida antes do operador configurar; não
+# escrevem no CLP e não mudam o comportamento real dos alarmes (decisão do usuário).
+_BAUSANO_ZONA_AVISO_DELTA  = 12.0
+_BAUSANO_ZONA_PARADA_DELTA = 20.0
+
+
+def get_bausano_zona_curva(machine_id: int, zona: int, minutos: int = 15) -> List[Dict[str, Any]]:
+    """Curva de temperatura (PV × tempo) de UMA zona do canhão, janela curta (default
+    15 min) — o gráfico que aparece ao clicar numa zona na tela da Bausano.
+
+    Inclui o ponto imediatamente ANTERIOR ao início da janela (UNION ALL) para a linha
+    não ficar vazia quando a zona está estável há mais tempo que a janela — o coletor só
+    grava linha nova quando o valor MUDA (dedupe-on-change), ver mapa_registradores.md.
+    """
+    df_reg = run_query("""
+        SELECT id_registrador FROM tb_registrador
+        WHERE id_ihm = :id AND tx_descricao = :desc
+    """, {"id": machine_id, "desc": f"zona{zona}_pv_c"})
+    if df_reg.empty:
+        return []
+    reg_id = int(df_reg.iloc[0]["id_registrador"])
+    inicio = datetime.now() - timedelta(minutes=minutos)
+
+    df = run_query_telemetria("""
+        (SELECT dt_created_at, nu_valor_bruto FROM tb_log_registrador
+         WHERE id_ihm = :id AND id_registrador = :reg AND dt_created_at < :inicio
+         ORDER BY dt_created_at DESC LIMIT 1)
+        UNION ALL
+        (SELECT dt_created_at, nu_valor_bruto FROM tb_log_registrador
+         WHERE id_ihm = :id AND id_registrador = :reg AND dt_created_at >= :inicio
+         ORDER BY dt_created_at)
+    """, {"id": machine_id, "reg": reg_id, "inicio": inicio})
+    if df.empty:
+        return []
+    df = df.sort_values("dt_created_at")
+    return [
+        {"t": ts.isoformat(), "pv": round(float(v), 1)}
+        for ts, v in zip(df["dt_created_at"], df["nu_valor_bruto"]) if not pd.isna(v)
+    ]
+
+
+def get_bausano_zonas_config(machine_id: int) -> List[Dict[str, Any]]:
+    """Setpoint/aviso/parada configurados (visuais — não escrevem no CLP) de cada zona
+    do canhão da Bausano, para o painel ao lado do gráfico da zona selecionada.
+
+    Zona sem linha salva ainda recebe defaults calculados a partir do SP ao vivo (ver
+    `_BAUSANO_ZONA_AVISO_DELTA`/`_BAUSANO_ZONA_PARADA_DELTA`) — o painel nunca chega
+    vazio, só "configurado": False até o operador salvar algo.
+    """
+    snap = get_bausano_snapshot(machine_id)
+    sp_por_zona = {z["n"]: z["sp"] for z in (snap["zonas"] if snap else [])}
+    num_zonas = int((snap["atual"]["num_zonas"] if snap else 18) or 18)
+
+    df_cfg = run_query("""
+        SELECT nu_zona, nu_setpoint, nu_aviso, nu_parada
+        FROM dbo.tb_bausano_zona_config
+        WHERE id_ihm = :id
+    """, {"id": machine_id})
+    salvo = {int(r["nu_zona"]): r for _, r in df_cfg.iterrows()} if not df_cfg.empty else {}
+
+    def _num(row, col):
+        if row is None:
+            return None
+        v = row[col]
+        return float(v) if v is not None and not pd.isna(v) else None
+
+    zonas = []
+    for n in range(1, num_zonas + 1):
+        row = salvo.get(n)
+        setpoint = _num(row, "nu_setpoint")
+        if setpoint is None:
+            setpoint = sp_por_zona.get(n)
+        aviso = _num(row, "nu_aviso")
+        if aviso is None and setpoint is not None:
+            aviso = round(setpoint + _BAUSANO_ZONA_AVISO_DELTA, 1)
+        parada = _num(row, "nu_parada")
+        if parada is None and setpoint is not None:
+            parada = round(setpoint + _BAUSANO_ZONA_PARADA_DELTA, 1)
+        zonas.append({
+            "zona": n, "setpoint": setpoint, "aviso": aviso, "parada": parada,
+            "configurado": row is not None,
+        })
+    return zonas
+
+
+def set_bausano_zona_config(machine_id: int, zona: int, setpoint: Optional[float],
+                             aviso: Optional[float], parada: Optional[float]) -> None:
+    """Salva (upsert) o setpoint/aviso/parada visuais de UMA zona da Bausano."""
+    run_query_update("""
+        MERGE dbo.tb_bausano_zona_config AS tgt
+        USING (SELECT :id AS id_ihm, :zona AS nu_zona) AS src
+            ON tgt.id_ihm = src.id_ihm AND tgt.nu_zona = src.nu_zona
+        WHEN MATCHED THEN
+            UPDATE SET nu_setpoint = :sp, nu_aviso = :av, nu_parada = :pa, dt_updated = GETDATE()
+        WHEN NOT MATCHED THEN
+            INSERT (id_ihm, nu_zona, nu_setpoint, nu_aviso, nu_parada)
+            VALUES (:id, :zona, :sp, :av, :pa);
+    """, {"id": machine_id, "zona": zona, "sp": setpoint, "av": aviso, "pa": parada})
+
+
+def get_bausano_periodo(machine_id: int, data_inicio: Optional[Any] = None,
+                        data_fim: Optional[Any] = None) -> dict:
+    """Relatório de período da Extrusora Bausano: estatísticas (mín/máx/média real do
+    intervalo) por zona e por motor, pressão/força/tonelada, e a lista completa de
+    disparos dos 2 alarmes físicos no intervalo — para a aba "Relatório" da tela.
+
+    Reaproveita `get_machine_timeline` (mesmo pivot wide já usado pela API de timeline),
+    só filtrando por data em vez de "últimas N horas".
+    """
+    df = get_machine_timeline(machine_id, data_inicio=data_inicio, data_fim=data_fim)
+    if df is None or len(df) == 0 or "dt_created_at" not in df.columns:
+        return {"zonas": [], "motores": [], "processo": {}, "alarmes": [], "pontos": 0}
+
+    df = df.sort_values("dt_created_at")
+
+    def stats(name, dec=1):
+        if name not in df.columns:
+            return {"min": None, "max": None, "media": None}
+        s = pd.to_numeric(df[name], errors="coerce").dropna()
+        if s.empty:
+            return {"min": None, "max": None, "media": None}
+        return {"min": round(float(s.min()), dec), "max": round(float(s.max()), dec),
+                "media": round(float(s.mean()), dec)}
+
+    num_zonas, num_motores = 18, 4
+    if "num_zonas" in df.columns:
+        nz = pd.to_numeric(df["num_zonas"], errors="coerce").dropna()
+        if not nz.empty:
+            num_zonas = int(nz.iloc[-1]) or 18
+    if "num_motores" in df.columns:
+        nm = pd.to_numeric(df["num_motores"], errors="coerce").dropna()
+        if not nm.empty:
+            num_motores = int(nm.iloc[-1]) or 4
+
+    zonas = [{"n": i + 1, **stats(f"zona{i + 1}_pv_c")} for i in range(num_zonas)]
+    motores = [{"n": i + 1, **stats(f"corrente_motor{i + 1}")} for i in range(num_motores)]
+    processo = {
+        "pressao_bar": stats("pressao_cabeca_bar"),
+        "forca_kn":    stats("forca_kn"),
+        "tonelada":    stats("tonelada_atual", dec=2),
+    }
+
+    df_idx = df.set_index("dt_created_at")
+    aviso_s  = df_idx["alarme_aviso"].ffill().fillna(0)  if "alarme_aviso"  in df_idx.columns else pd.Series(dtype=float)
+    parada_s = df_idx["alarme_parada"].ffill().fillna(0) if "alarme_parada" in df_idx.columns else pd.Series(dtype=float)
+    alarmes = _bausano_alarm_events(aviso_s, "aviso") + _bausano_alarm_events(parada_s, "parada")
+    alarmes.sort(key=lambda e: e["inicio"])
+
+    return {"zonas": zonas, "motores": motores, "processo": processo,
+            "alarmes": alarmes, "pontos": len(df)}
+
+
 def get_machine_detail(machine_id: int) -> dict:
     """Payload completo da tela de detalhe de uma máquina específica."""
     df_ihm = run_query("""
@@ -1233,6 +1442,15 @@ def get_machine_detail(machine_id: int) -> dict:
     ihm     = df_ihm.iloc[0]
     metrics = get_metrics_machine(machine_id)
     line_id = int(ihm["id_linha_producao"])
+
+    # Máquinas com tela própria por tipo (Ensaio/Forno/Extrusora/Bausano) usam
+    # TypedView no frontend, que descarta todo o corpo de produção genérico
+    # (paradas, MTBF/MTTR, timeline, produção por hora, pareto, histórico de
+    # turnos) — calcular isso para elas é trabalho jogado fora, e rodava a cada
+    # 2s via WS. Pulamos aqui; header/InfoStrip (op_ativa, peca, uptime, parada_ha)
+    # continuam calculados abaixo, pois são usados também com TypedView.
+    is_typed = (_is_ensaio(ihm["tipo_maquina"]) or _is_forno(ihm["tipo_maquina"])
+                or _is_extrusora(ihm["tipo_maquina"]) or _is_bausano(ihm["tipo_maquina"]))
 
     # Janela do turno — usada em toda a função
     agora_dt = datetime.now()
@@ -1252,19 +1470,34 @@ def get_machine_detail(machine_id: int) -> dict:
         if not _df_depara_txt.empty else {}
     )
 
-    df_logs = run_query("""
-        SELECT lr.dt_created_at, lr.nu_valor_bruto, r.tx_descricao
-        FROM dbo.tb_log_registrador lr
-        JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-        WHERE lr.id_ihm = :id
-          AND r.tx_descricao IN ('status_maquina', 'motivo_parada')
-        ORDER BY lr.dt_created_at
+    # tb_registrador (labels) é SQL Server; tb_log_registrador (telemetria) é
+    # Postgres/TimescaleDB — bancos diferentes, então o JOIN vira duas consultas
+    # + merge em pandas (mesmo padrão de get_machine_timeline).
+    df_regs_status = run_query("""
+        SELECT id_registrador, tx_descricao
+        FROM tb_registrador
+        WHERE id_ihm = :id AND tx_descricao IN ('status_maquina', 'motivo_parada')
     """, {"id": machine_id})
+    labels_status = dict(zip(df_regs_status["id_registrador"].astype(int), df_regs_status["tx_descricao"]))
+
+    # Tela própria por tipo (is_typed) só usa o estado atual/uptime: as 2000 leituras mais recentes
+    # bastam (o histórico inteiro custava ~4 s por consulta). Genéricas seguem com tudo (paradas/Pareto).
+    df_logs = run_query_telemetria(f"""
+        SELECT dt_created_at, nu_valor_bruto, id_registrador
+        FROM tb_log_registrador
+        WHERE id_ihm = :id AND id_registrador = ANY(:ids)
+        ORDER BY dt_created_at{" DESC LIMIT 2000" if is_typed else ""}
+    """, {"id": machine_id, "ids": list(labels_status.keys())})
+    if is_typed and not df_logs.empty:
+        df_logs = df_logs.sort_values("dt_created_at").reset_index(drop=True)
+    if not df_logs.empty:
+        df_logs["tx_descricao"] = df_logs["id_registrador"].astype(int).map(labels_status)
+        df_logs = df_logs[["dt_created_at", "nu_valor_bruto", "tx_descricao"]]
 
     paradas: List[Dict[str, Any]] = []
     tempos_parada_s: List[float] = []
 
-    if not df_logs.empty:
+    if not is_typed and not df_logs.empty:
         df_status = df_logs[df_logs["tx_descricao"] == "status_maquina"].sort_values("dt_created_at")
         df_motivo = df_logs[df_logs["tx_descricao"] == "motivo_parada"].sort_values("dt_created_at")
         rows      = df_status[["dt_created_at", "nu_valor_bruto"]].values.tolist()
@@ -1288,7 +1521,15 @@ def get_machine_detail(machine_id: int) -> dict:
         status_ant   = None
 
         def _fechar_segmento(dt_fim, cod_label):
-            """Fecha o segmento atual e adiciona à lista de paradas."""
+            """Fecha o segmento atual e adiciona à lista de paradas.
+
+            Sem segmento aberto não há nada a fechar: acontece quando o histórico da
+            máquina COMEÇA fora de produção (a primeira leitura já é uma parada), caso
+            em que nenhuma transição 49 -> parada abriu um início. Antes isto estourava
+            com 'Timestamp - NoneType' e derrubava a tela de detalhe inteira.
+            """
+            if inicio_seg is None:
+                return
             dur_s = (dt_fim - inicio_seg).total_seconds()
             tempos_parada_s.append(dur_s)
             h_s, r_s = divmod(int(dur_s), 3600)
@@ -1307,7 +1548,14 @@ def get_machine_detail(machine_id: int) -> dict:
 
             # ── Passo 1: transições de estado ──────────────────────────────────
 
-            if status_ant == 49 and cod != 49:
+            if status_ant is None and cod != 49:
+                # Primeira leitura da janela já fora de produção: abre o segmento aqui,
+                # senão a parada inicial só começaria a contar na leitura seguinte.
+                estado_atual = cod
+                inicio_seg   = dt
+                label_cod    = 0 if cod in _TRANSITIONAL else cod
+
+            elif status_ant == 49 and cod != 49:
                 # Saindo de produção → abre segmento
                 estado_atual = cod
                 inicio_seg   = dt
@@ -1462,25 +1710,9 @@ def get_machine_detail(machine_id: int) -> dict:
 
     # ── Histórico de turnos (OEE/disponibilidade últimos 7) ───────────────────
     historico_turnos: list = []
-    try:
-        historico_turnos = get_historico_turnos_machine(machine_id, n=7)
-    except Exception:
-        pass
-
-    # ── Produção hora a hora e pareto de paradas ───────────────────────────────
     efetivo = min(shift_fim, agora_dt)
     producao_horaria: list = []
     pareto_paradas:   list = []
-    try:
-        producao_horaria = get_producao_hora_maquina(machine_id, shift_ini, efetivo)
-    except Exception:
-        pass
-    try:
-        pareto_paradas = get_pareto_paradas(machine_id, shift_ini, efetivo)
-    except Exception:
-        pass
-
-    # ── Timeline do turno ──────────────────────────────────────────────────────
     timeline_turno: list = []
     agora_pct = 100
     _TL_INFO = {
@@ -1490,35 +1722,52 @@ def get_machine_detail(machine_id: int) -> dict:
         51: ("Ag. Manutentor", "#d97706"),
         52: ("Manutenção",     "#7c3aed"),
     }
-    try:
-        shift_dur_s = max(1, (efetivo - shift_ini).total_seconds())
-        agora_pct   = round(min(100, (agora_dt - shift_ini).total_seconds() / shift_dur_s * 100), 2)
+    if not is_typed:
+        try:
+            historico_turnos = get_historico_turnos_machine(machine_id, n=7)
+        except Exception:
+            pass
 
-        if not df_logs.empty:
-            df_st_tl = df_logs[df_logs["tx_descricao"] == "status_maquina"].copy()
-            df_st_tl["_ts"] = pd.to_datetime(df_st_tl["dt_created_at"])
-            df_st_tl = (
-                df_st_tl[df_st_tl["_ts"] >= pd.Timestamp(shift_ini)]
-                .sort_values("_ts")
-            )
-            rows_tl = list(zip(df_st_tl["_ts"], df_st_tl["nu_valor_bruto"].astype(int)))
-            for i_tl, (dt_tl, cod_tl) in enumerate(rows_tl):
-                dt_fim_tl = rows_tl[i_tl + 1][0] if i_tl + 1 < len(rows_tl) else efetivo
-                ini_s = max(0.0, (dt_tl   - shift_ini).total_seconds())
-                fim_s = min(shift_dur_s, (dt_fim_tl - shift_ini).total_seconds())
-                if fim_s <= ini_s:
-                    continue
-                label_tl, color_tl = _TL_INFO.get(cod_tl, (str(cod_tl), "#9ca3af"))
-                timeline_turno.append({
-                    "status":     cod_tl,
-                    "label":      label_tl,
-                    "color":      color_tl,
-                    "inicio_pct": round(ini_s / shift_dur_s * 100, 2),
-                    "fim_pct":    round(fim_s / shift_dur_s * 100, 2),
-                    "duracao_s":  round(fim_s - ini_s),
-                })
-    except Exception:
-        pass
+        # ── Produção hora a hora e pareto de paradas ───────────────────────────
+        try:
+            producao_horaria = get_producao_hora_maquina(machine_id, shift_ini, efetivo)
+        except Exception:
+            pass
+        try:
+            pareto_paradas = get_pareto_paradas(machine_id, shift_ini, efetivo)
+        except Exception:
+            pass
+
+        # ── Timeline do turno ───────────────────────────────────────────────────
+        try:
+            shift_dur_s = max(1, (efetivo - shift_ini).total_seconds())
+            agora_pct   = round(min(100, (agora_dt - shift_ini).total_seconds() / shift_dur_s * 100), 2)
+
+            if not df_logs.empty:
+                df_st_tl = df_logs[df_logs["tx_descricao"] == "status_maquina"].copy()
+                df_st_tl["_ts"] = pd.to_datetime(df_st_tl["dt_created_at"])
+                df_st_tl = (
+                    df_st_tl[df_st_tl["_ts"] >= pd.Timestamp(shift_ini)]
+                    .sort_values("_ts")
+                )
+                rows_tl = list(zip(df_st_tl["_ts"], df_st_tl["nu_valor_bruto"].astype(int)))
+                for i_tl, (dt_tl, cod_tl) in enumerate(rows_tl):
+                    dt_fim_tl = rows_tl[i_tl + 1][0] if i_tl + 1 < len(rows_tl) else efetivo
+                    ini_s = max(0.0, (dt_tl   - shift_ini).total_seconds())
+                    fim_s = min(shift_dur_s, (dt_fim_tl - shift_ini).total_seconds())
+                    if fim_s <= ini_s:
+                        continue
+                    label_tl, color_tl = _TL_INFO.get(cod_tl, (str(cod_tl), "#9ca3af"))
+                    timeline_turno.append({
+                        "status":     cod_tl,
+                        "label":      label_tl,
+                        "color":      color_tl,
+                        "inicio_pct": round(ini_s / shift_dur_s * 100, 2),
+                        "fim_pct":    round(fim_s / shift_dur_s * 100, 2),
+                        "duracao_s":  round(fim_s - ini_s),
+                    })
+        except Exception:
+            pass
 
     return {
         "id":              machine_id,
@@ -1563,6 +1812,9 @@ def get_machine_detail(machine_id: int) -> dict:
         "ensaio": get_ensaio_snapshot(machine_id) if _is_ensaio(ihm["tipo_maquina"]) else None,
         # Forno mufla: térmico + balança (perda ao fogo). None p/ os demais tipos.
         "forno": get_forno_snapshot(machine_id) if _is_forno(ihm["tipo_maquina"]) else None,
+        "extrusora": get_extrusora_snapshot(machine_id) if _is_extrusora(ihm["tipo_maquina"]) else None,
+        # Extrusora Bausano (perfil/tubo — 18 zonas, 2/4 motores, alarmes físicos). None p/ os demais tipos.
+        "bausano": get_bausano_snapshot(machine_id) if _is_bausano(ihm["tipo_maquina"]) else None,
     }
 
 # =========================
@@ -1603,20 +1855,29 @@ def get_overview_topbar() -> dict:
     """KPIs globais e eventos recentes para a topbar da Visão Geral."""
     maquinas_total = int(run_query("SELECT COUNT(*) AS total FROM dbo.tb_ihm")["total"].iloc[0])
 
-    # Último status de cada IHM
-    df_status = run_query("""
-        SELECT lr.id_ihm, lr.nu_valor_bruto AS status
-        FROM dbo.tb_log_registrador lr
-        JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-        INNER JOIN (
-            SELECT lr2.id_ihm, MAX(lr2.dt_created_at) AS max_dt
-            FROM dbo.tb_log_registrador lr2
-            JOIN dbo.tb_registrador r2 ON r2.id_registrador = lr2.id_registrador
-            WHERE r2.tx_descricao = 'status_maquina'
-            GROUP BY lr2.id_ihm
-        ) latest ON latest.id_ihm = lr.id_ihm AND lr.dt_created_at = latest.max_dt
-        WHERE r.tx_descricao = 'status_maquina'
+    # Último status de cada IHM — tb_registrador (labels) é SQL Server,
+    # tb_log_registrador (telemetria) é Postgres/TimescaleDB, então busca os
+    # id_registrador de 'status_maquina' de cada IHM primeiro (pequeno, SQL
+    # Server) e usa DISTINCT ON no Postgres (idiomático pra "última linha por
+    # grupo", mais direto que o self-join que o SQL Server precisava).
+    df_regs_status = run_query("""
+        SELECT id_registrador, id_ihm
+        FROM tb_registrador
+        WHERE tx_descricao = 'status_maquina'
     """)
+    ids_status = df_regs_status["id_registrador"].astype(int).tolist()
+
+    # LATERAL + LIMIT 1 usa o índice (id_ihm, id_registrador, dt DESC) e lê 1 linha por máquina;
+    # DISTINCT ON varria o histórico inteiro do registrador (≈2 s em 25 M de linhas).
+    df_status = run_query_telemetria("""
+        SELECT x.id_ihm, x.nu_valor_bruto AS status
+        FROM unnest(CAST(:ids AS int[]), CAST(:ihms AS int[])) AS r(id_registrador, id_ihm)
+        CROSS JOIN LATERAL (
+            SELECT l.id_ihm, l.nu_valor_bruto FROM tb_log_registrador l
+            WHERE l.id_ihm = r.id_ihm AND l.id_registrador = r.id_registrador
+            ORDER BY l.dt_created_at DESC LIMIT 1
+        ) x
+    """, {"ids": ids_status, "ihms": df_regs_status["id_ihm"].astype(int).tolist()})
 
     status_inativos = {0, 52}
     maquinas_ativas = (
@@ -1633,40 +1894,41 @@ def get_overview_topbar() -> dict:
     depara_status_por_ihm: Dict[int, Dict[int, str]] = {}
     for _, r in _df_depara_ev.iterrows():
         depara_status_por_ihm.setdefault(int(r["id_ihm"]), {})[int(r["nu_cod_motivo_parada"])] = r["tx_motivo_parada"]
-    df_eventos = run_query("""
-        SELECT TOP 5
-            i.tx_name AS maquina,
-            t.id_ihm,
-            t.dt_created_at,
-            t.nu_valor_bruto AS status_cod
+    # Mesma lista de id_registrador de 'status_maquina' — Postgres suporta
+    # LAG() OVER nativamente, só troca DATEADD/GETDATE por now()/interval.
+    df_eventos_raw = run_query_telemetria("""
+        SELECT id_ihm, dt_created_at, nu_valor_bruto AS status_cod
         FROM (
             SELECT
-                lr.id_ihm,
-                lr.dt_created_at,
-                lr.nu_valor_bruto,
-                LAG(lr.nu_valor_bruto) OVER (
-                    PARTITION BY lr.id_ihm
-                    ORDER BY lr.dt_created_at
+                id_ihm,
+                dt_created_at,
+                nu_valor_bruto,
+                LAG(nu_valor_bruto) OVER (
+                    PARTITION BY id_ihm
+                    ORDER BY dt_created_at
                 ) AS prev_status
-            FROM dbo.tb_log_registrador lr
-            JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-            WHERE r.tx_descricao = 'status_maquina'
-              AND lr.dt_created_at >= DATEADD(hour, -24, GETDATE())
+            FROM tb_log_registrador
+            WHERE id_registrador = ANY(:ids)
+              AND dt_created_at >= now() - interval '24 hours'
         ) t
-        JOIN dbo.tb_ihm i ON i.id_ihm = t.id_ihm
-        WHERE t.prev_status IS NOT NULL
-          AND t.nu_valor_bruto <> t.prev_status
-        ORDER BY t.dt_created_at DESC
-    """)
+        WHERE prev_status IS NOT NULL
+          AND nu_valor_bruto <> prev_status
+        ORDER BY dt_created_at DESC
+        LIMIT 5
+    """, {"ids": ids_status})
+
+    df_ihms_ev = run_query("SELECT id_ihm, tx_name FROM dbo.tb_ihm")
+    nomes_ihm = dict(zip(df_ihms_ev["id_ihm"].astype(int), df_ihms_ev["tx_name"]))
+
     eventos = [
         {
             "hora":      row["dt_created_at"].strftime("%H:%M"),
-            "maquina":   row["maquina"],
+            "maquina":   nomes_ihm.get(int(row["id_ihm"]), f"IHM {int(row['id_ihm'])}"),
             "descricao": depara_status_por_ihm.get(int(row["id_ihm"]), {}).get(
                 int(row["status_cod"]), f"Status {int(row['status_cod'])}"
             ),
         }
-        for _, row in df_eventos.iterrows()
+        for _, row in df_eventos_raw.iterrows()
     ]
 
     return {
@@ -1707,19 +1969,101 @@ def get_all_machines() -> list:
     ]
 
 
+class TipoMaquinaInvalidoError(Exception):
+    """Tipo de máquina não existe no catálogo (tb_tipo_maquina) — a FK
+    FK_tb_ihm_tipo_maquina (Fase 6) rejeitou o valor."""
+    pass
+
+
+class TipoMaquinaEmUsoError(Exception):
+    """Tipo de máquina não pode ser excluído — ainda referenciado por alguma
+    máquina (FK_tb_ihm_tipo_maquina)."""
+    pass
+
+
 def update_machine_tipo(machine_id: int, tipo: str) -> None:
-    """Atualiza o tipo da máquina (usado para agrupar máquinas intercambiáveis)."""
-    _ensure_schema()
-    run_query_update(
-        "UPDATE dbo.tb_ihm SET tx_tipo_maquina = :tipo WHERE id_ihm = :id",
-        {"tipo": tipo.strip() if tipo else None, "id": machine_id},
-    )
+    """Atualiza o tipo da máquina (usado para agrupar máquinas intercambiáveis).
+    `tipo` precisa ser um nome já cadastrado em tb_tipo_maquina (ou vazio/None
+    pra desvincular) — quem garante isso de verdade é a FK no banco (Fase 6); aqui
+    só traduzimos a violação numa exceção de negócio legível."""
+    try:
+        run_query_update(
+            "UPDATE dbo.tb_ihm SET tx_tipo_maquina = :tipo WHERE id_ihm = :id",
+            {"tipo": tipo.strip() if tipo else None, "id": machine_id},
+        )
+    except Exception as e:
+        if "FK_tb_ihm_tipo_maquina" in str(e):
+            raise TipoMaquinaInvalidoError(f"Tipo de máquina '{tipo}' não existe no catálogo.")
+        raise
+
+
+def listar_tipos_maquina() -> list:
+    """Lista o catálogo de tipos de máquina (tb_tipo_maquina, Fase 6)."""
+    df = run_query("""
+        SELECT id_tipo_maquina, nome, descricao
+        FROM dbo.tb_tipo_maquina
+        ORDER BY nome
+    """)
+    return [
+        {"id": int(r["id_tipo_maquina"]), "nome": r["nome"], "descricao": r["descricao"] or ""}
+        for _, r in df.iterrows()
+    ]
+
+
+def criar_tipo_maquina(nome: str, descricao: str = "") -> int:
+    nome = (nome or "").strip()
+    if not nome:
+        raise ValueError("Nome do tipo é obrigatório.")
+    try:
+        return run_query_insert("""
+            INSERT INTO dbo.tb_tipo_maquina (nome, descricao)
+            OUTPUT INSERTED.id_tipo_maquina
+            VALUES (:nome, :descricao)
+        """, {"nome": nome, "descricao": descricao or None})
+    except Exception as e:
+        if "UQ_tb_tipo_maquina_nome" in str(e):
+            raise ValueError(f"Já existe um tipo de máquina chamado '{nome}'.")
+        raise
+
+
+def atualizar_tipo_maquina(id_tipo_maquina: int, nome: str, descricao: str = "") -> None:
+    """Renomear um tipo propaga pra toda máquina que o usa via ON UPDATE CASCADE
+    (FK_tb_ihm_tipo_maquina, Fase 6) — não precisa atualizar tb_ihm à parte."""
+    nome = (nome or "").strip()
+    if not nome:
+        raise ValueError("Nome do tipo é obrigatório.")
+    try:
+        run_query_update("""
+            UPDATE dbo.tb_tipo_maquina SET nome = :nome, descricao = :descricao
+            WHERE id_tipo_maquina = :id
+        """, {"nome": nome, "descricao": descricao or None, "id": id_tipo_maquina})
+    except Exception as e:
+        if "UQ_tb_tipo_maquina_nome" in str(e):
+            raise ValueError(f"Já existe um tipo de máquina chamado '{nome}'.")
+        raise
+
+
+def excluir_tipo_maquina(id_tipo_maquina: int) -> None:
+    try:
+        run_query_update(
+            "DELETE FROM dbo.tb_tipo_maquina WHERE id_tipo_maquina = :id",
+            {"id": id_tipo_maquina},
+        )
+    except Exception as e:
+        if "FK_tb_ihm_tipo_maquina" in str(e) or "REFERENCE constraint" in str(e):
+            df = run_query("""
+                SELECT COUNT(*) AS n FROM dbo.tb_ihm i
+                JOIN dbo.tb_tipo_maquina t ON t.nome = i.tx_tipo_maquina
+                WHERE t.id_tipo_maquina = :id
+            """, {"id": id_tipo_maquina})
+            n = int(df.iloc[0]["n"]) if not df.empty else 0
+            raise TipoMaquinaEmUsoError(f"Tipo em uso por {n} máquina(s) — desvincule antes de excluir.")
+        raise
 
 
 def get_line_shifts(line_id: int) -> dict:
     """Retorna nome da linha e lista de turnos (via junction N:N).
     Cada turno inclui id_modelo e lista de linha_ids vinculadas."""
-    _ensure_schema()
     df_linha = run_query("""
         SELECT id_linha_producao, tx_name
         FROM dbo.tb_linha_producao
@@ -1790,7 +2134,6 @@ def update_line_shifts(line_id: int, turnos: list) -> dict:
     - Desvincula/exclui modelos removidos pelo usuário
     - Sincroniza a junction table com linha_ids de cada turno
     """
-    _ensure_schema()
     dow_map = {d: i for i, d in enumerate(_DIAS_SEMANA)}
 
     # IDs recebidos do frontend (turnos que o usuário quer manter)
@@ -1888,7 +2231,6 @@ def update_line_shifts(line_id: int, turnos: list) -> dict:
 def _ensure_ocorrencias_futuras(linha_id: int) -> None:
     """Gera ocorrências de turno para a janela [hoje-1 dia, hoje+4 semanas]
     com base nos modelos ativos da linha. Pula se já existir para (id_modelo, dt_inicio)."""
-    _ensure_schema()
     agora   = datetime.now()
     w_start = agora.date() - timedelta(days=1)
     w_end   = agora.date() + timedelta(weeks=4)
@@ -2009,7 +2351,6 @@ def get_proximos_turnos(linha_id: int) -> list:
     """Retorna os turnos pendentes de ação do gerente: em_andamento + agendados futuros/presentes.
     Inclui também os últimos 2 turnos finalizados para contexto.
     """
-    _ensure_schema()
     agora = datetime.now()
 
     df = run_query("""
@@ -2050,7 +2391,6 @@ def get_proximos_turnos(linha_id: int) -> list:
 
 def abrir_turno_manual(id_ocorrencia: int) -> dict:
     """Abre um turno manualmente pelo gerente."""
-    _ensure_schema()
     df = run_query("""
         SELECT id_linha_producao, tx_status
         FROM dbo.tb_turno_ocorrencia
@@ -2069,7 +2409,6 @@ def abrir_turno_manual(id_ocorrencia: int) -> dict:
 
 def fechar_turno_manual(id_ocorrencia: int) -> dict:
     """Fecha um turno manualmente pelo gerente."""
-    _ensure_schema()
     df = run_query("""
         SELECT id_linha_producao, tx_status
         FROM dbo.tb_turno_ocorrencia
@@ -2087,7 +2426,6 @@ def fechar_turno_manual(id_ocorrencia: int) -> dict:
 
 def get_historico_turnos(linha_id: int, limit: int = 20) -> list:
     """Retorna o histórico de ocorrências de turno de uma linha."""
-    _ensure_schema()
     df = run_query("""
         SELECT TOP (:lim) id_ocorrencia, tx_nome, dt_inicio, dt_fim,
                dt_real_inicio, dt_real_fim, tx_status,
@@ -2122,7 +2460,6 @@ def link_modelo_to_linhas(id_modelo: int, linha_ids: list) -> dict:
     Não desfaz a linha primária (id_linha_producao no modelo).
     Regenera ocorrências para linhas recém-adicionadas.
     """
-    _ensure_schema()
     df_old = run_query(
         "SELECT id_linha_producao FROM dbo.tb_turno_modelo_linha WHERE id_modelo = :mid",
         {"mid": id_modelo},
@@ -2148,7 +2485,6 @@ def link_modelo_to_linhas(id_modelo: int, linha_ids: list) -> dict:
 
 def _ensure_ocorrencias_futuras_from_modelo(id_modelo: int, linha_id: int) -> None:
     """Gera ocorrências futuras de um modelo específico para uma linha específica."""
-    _ensure_schema()
     df = run_query("""
         SELECT id_modelo, tx_nome, nu_dia_semana, tm_inicio, tm_fim
         FROM dbo.tb_turno_modelo
@@ -2211,13 +2547,12 @@ def get_machine_config_data(machine_id: int) -> dict:
 
     ihm = df_ihm.iloc[0]
 
-    df_status = run_query("""
-        SELECT TOP 1 lr.nu_valor_bruto, lr.dt_created_at
-        FROM dbo.tb_log_registrador lr
-        JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-        WHERE lr.id_ihm = :id AND r.tx_descricao = 'status_maquina'
-        ORDER BY lr.dt_created_at DESC
-    """, {"id": machine_id})
+    reg_id_status = _resolve_registrador_id(machine_id, "status_maquina")
+    df_status = run_query_telemetria("""
+        SELECT nu_valor_bruto, dt_created_at FROM tb_log_registrador
+        WHERE id_registrador = :reg
+        ORDER BY dt_created_at DESC LIMIT 1
+    """, {"reg": reg_id_status}) if reg_id_status is not None else pd.DataFrame()
 
     if not df_status.empty:
         status_cod = int(df_status.iloc[0]["nu_valor_bruto"])
@@ -2259,6 +2594,19 @@ def get_machine_config_data(machine_id: int) -> dict:
     }
 
 
+def _gravar_log_registrador(id_ihm: int, id_reg: int, valor, dt: datetime) -> None:
+    """Grava UMA leitura em tb_log_registrador (Postgres/TimescaleDB, o único destino agora).
+    Usada quando o próprio MES define um valor de registrador (meta, peça): o adaptador
+    do coletor lê esse último valor e o escreve no CLP. Falha aqui NÃO pode passar em silêncio —
+    a meta ficaria só na tela e a máquina nunca a receberia."""
+    ok = run_query_telemetria_insert("""
+        INSERT INTO tb_log_registrador (id_ihm, id_registrador, nu_valor_bruto, dt_created_at)
+        VALUES (:id_ihm, :id_reg, :valor, :dt)
+    """, {"id_ihm": id_ihm, "id_reg": id_reg, "valor": valor, "dt": dt})
+    if not ok:
+        raise RuntimeError("Falha ao gravar na base de telemetria (Postgres/TimescaleDB)")
+
+
 def set_meta_manual_ihm(machine_id: int, meta: int) -> dict:
     """Persiste meta manual na máquina e reflete imediatamente em nu_meta_turno."""
     run_query_update("""
@@ -2266,6 +2614,19 @@ def set_meta_manual_ihm(machine_id: int, meta: int) -> dict:
         SET nu_meta_manual = :meta, nu_meta_turno = :meta
         WHERE id_ihm = :id
     """, {"meta": meta, "id": machine_id})
+
+    # Se a máquina tem registrador de meta, a meta também DESCE até o CLP: o adaptador
+    # do coletor escreve no Modbus o último valor logado deste registrador.
+    # Sem isto a meta ficaria só nas colunas de tb_ihm — visível no painel, invisível
+    # para a máquina, e o CLP nunca saberia onde parar.
+    df_reg = run_query("""
+        SELECT id_registrador FROM dbo.tb_registrador
+        WHERE id_ihm = :id AND tx_descricao = 'meta'
+    """, {"id": machine_id})
+    if not df_reg.empty:
+        id_reg = int(df_reg.iloc[0]["id_registrador"])
+        _gravar_log_registrador(machine_id, id_reg, meta, datetime.now().replace(microsecond=0))
+
     return {"ok": True}
 
 
@@ -2278,11 +2639,11 @@ def update_machine_config(machine_id: int, meta: int, peca_nome: str) -> dict:
     """, {"id": machine_id})
     regs = {r["tx_descricao"]: int(r["id_registrador"]) for _, r in df_regs.iterrows()}
 
+    # Timestamp único para as duas gravações desta chamada (meta e/ou peça).
+    dt_created_at = datetime.now().replace(microsecond=0)
+
     if "meta" in regs:
-        run_query_update("""
-            INSERT INTO dbo.tb_log_registrador (id_ihm, id_registrador, nu_valor_bruto)
-            VALUES (:id_ihm, :id_reg, :valor)
-        """, {"id_ihm": machine_id, "id_reg": regs["meta"], "valor": meta})
+        _gravar_log_registrador(machine_id, regs["meta"], meta, dt_created_at)
 
     if "modelo_peça" in regs:
         df_peca = run_query("""
@@ -2290,11 +2651,8 @@ def update_machine_config(machine_id: int, meta: int, peca_nome: str) -> dict:
             WHERE id_ihm = :id AND tx_peca = :nome
         """, {"id": machine_id, "nome": peca_nome})
         if not df_peca.empty:
-            cod_peca = int(df_peca.iloc[0]["nu_cod_peca"])
-            run_query_update("""
-                INSERT INTO dbo.tb_log_registrador (id_ihm, id_registrador, nu_valor_bruto)
-                VALUES (:id_ihm, :id_reg, :valor)
-            """, {"id_ihm": machine_id, "id_reg": regs["modelo_peça"], "valor": cod_peca})
+            _gravar_log_registrador(machine_id, regs["modelo_peça"],
+                                    int(df_peca.iloc[0]["nu_cod_peca"]), dt_created_at)
 
     return {"ok": True}
 
@@ -2308,7 +2666,6 @@ def get_overview_turno() -> dict:
     Para turnos em_andamento, usa dt_real_inicio + duração teórica para calcular
     progresso e tempo restante com base no tempo real.
     """
-    _ensure_schema()
     agora = datetime.now()
     # Prioriza turno em_andamento; se não houver, mostra o próximo agendado
     df = run_query("""
@@ -2574,19 +2931,20 @@ def get_historico_data(data_inicio: datetime, data_fim: datetime) -> dict:
 
 def get_producao_hora_maquina(maquina_id: int, dt_inicio: datetime, dt_fim: datetime) -> list:
     """Produção hora a hora de uma máquina (delta de total_produzido). Retorna [{hora, produzido}]."""
-    df = run_query("""
+    reg_id = _resolve_registrador_id(maquina_id, "total_produzido")
+    if reg_id is None:
+        return []
+    df = run_query_telemetria("""
         SELECT
-            DATEADD(HOUR, DATEDIFF(HOUR, 0, lr.dt_created_at), 0) AS hora,
-            MAX(lr.nu_valor_bruto) - MIN(lr.nu_valor_bruto) AS producao
-        FROM dbo.tb_log_registrador lr
-        JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-        WHERE lr.id_ihm = :id
-          AND r.tx_descricao  = 'total_produzido'
-          AND lr.dt_created_at >= :inicio
-          AND lr.dt_created_at <= :fim
-        GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, lr.dt_created_at), 0)
+            date_trunc('hour', dt_created_at) AS hora,
+            MAX(nu_valor_bruto) - MIN(nu_valor_bruto) AS producao
+        FROM tb_log_registrador
+        WHERE id_registrador = :reg
+          AND dt_created_at >= :inicio
+          AND dt_created_at <= :fim
+        GROUP BY date_trunc('hour', dt_created_at)
         ORDER BY hora
-    """, {"id": maquina_id, "inicio": dt_inicio, "fim": dt_fim})
+    """, {"reg": reg_id, "inicio": dt_inicio, "fim": dt_fim})
     return [
         {
             "hora": row["hora"].strftime("%H:%M") if hasattr(row["hora"], "strftime") else str(row["hora"]),
@@ -2603,19 +2961,26 @@ def get_pareto_paradas(maquina_id: int, dt_inicio: datetime, dt_fim: datetime) -
     intervalo temporal — suporta o fluxo real assíncrono onde o operador
     informa o motivo alguns segundos APÓS a parada ocorrer.
     """
-    df = run_query("""
-        SELECT lr.dt_created_at, lr.nu_valor_bruto, r.tx_descricao
-        FROM dbo.tb_log_registrador lr
-        JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-        WHERE lr.id_ihm         = :id
-          AND lr.dt_created_at >= :inicio
-          AND lr.dt_created_at <= :fim
-          AND r.tx_descricao   IN ('status_maquina', 'motivo_parada')
-        ORDER BY lr.dt_created_at
-    """, {"id": maquina_id, "inicio": dt_inicio, "fim": dt_fim})
+    df_regs = run_query("""
+        SELECT id_registrador, tx_descricao FROM tb_registrador
+        WHERE id_ihm = :id AND tx_descricao IN ('status_maquina', 'motivo_parada')
+    """, {"id": maquina_id})
+    if df_regs.empty:
+        return []
+    labels = dict(zip(df_regs["id_registrador"].astype(int), df_regs["tx_descricao"]))
+
+    df = run_query_telemetria("""
+        SELECT dt_created_at, nu_valor_bruto, id_registrador
+        FROM tb_log_registrador
+        WHERE id_registrador = ANY(:ids)
+          AND dt_created_at >= :inicio
+          AND dt_created_at <= :fim
+        ORDER BY dt_created_at
+    """, {"ids": list(labels.keys()), "inicio": dt_inicio, "fim": dt_fim})
 
     if df.empty:
         return []
+    df["tx_descricao"] = df["id_registrador"].astype(int).map(labels)
 
     df_st = df[df["tx_descricao"] == "status_maquina"].sort_values("dt_created_at")
     df_mo = df[df["tx_descricao"] == "motivo_parada"].sort_values("dt_created_at")
@@ -3024,6 +3389,33 @@ def get_line_detail(line_id: int) -> dict:
     maquinas_ativas  = 0
     operadores_vistos: Dict[str, str] = {}  # nome → cor
 
+    # ── motivo_parada / status_maquina mais recentes de TODAS as máquinas da linha,
+    # numa query só (Postgres DISTINCT ON) em vez de 2 por máquina em loop — mesmo
+    # espírito de get_overview_topbar. id_registrador varia por IHM mesmo pro mesmo
+    # tx_descricao, então resolve o mapa {id_ihm: id_registrador} no SQL Server antes.
+    _machine_ids_linha = df_machines["id_ihm"].astype(int).tolist()
+
+    def _ultimas_leituras_por_ihm(tx_descricao: str) -> Dict[int, tuple]:
+        reg_por_ihm = _resolve_registradores_por_ihm(_machine_ids_linha, tx_descricao)
+        if not reg_por_ihm:
+            return {}
+        df_val = run_query_telemetria("""
+            SELECT DISTINCT ON (id_registrador) id_registrador, nu_valor_bruto, dt_created_at
+            FROM tb_log_registrador
+            WHERE id_registrador = ANY(:ids)
+            ORDER BY id_registrador, dt_created_at DESC
+        """, {"ids": list(reg_por_ihm.values())})
+        if df_val.empty:
+            return {}
+        ihm_por_reg = {v: k for k, v in reg_por_ihm.items()}
+        return {
+            ihm_por_reg[int(r["id_registrador"])]: (r["nu_valor_bruto"], r["dt_created_at"])
+            for _, r in df_val.iterrows() if int(r["id_registrador"]) in ihm_por_reg
+        }
+
+    _motivo_por_ihm = _ultimas_leituras_por_ihm("motivo_parada")
+    _status_ts_por_ihm = _ultimas_leituras_por_ihm("status_maquina")
+
     for _, machine in df_machines.iterrows():
         machine_id = int(machine["id_ihm"])
         metrics    = get_metrics_machine(machine_id)
@@ -3057,31 +3449,19 @@ def get_line_detail(line_id: int) -> dict:
 
         # Motivo de parada
         motivo_parada = None
-        df_mot = run_query("""
-            SELECT TOP 1 lr.nu_valor_bruto
-            FROM dbo.tb_log_registrador lr
-            JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-            WHERE lr.id_ihm = :id AND r.tx_descricao = 'motivo_parada'
-            ORDER BY lr.dt_created_at DESC
-        """, {"id": machine_id})
-        if not df_mot.empty:
+        _mot = _motivo_por_ihm.get(machine_id)
+        if _mot is not None:
             motivo_parada = _resolve_nome(
-                df_mot.iloc[0]["nu_valor_bruto"], machine_id,
+                _mot[0], machine_id,
                 "tb_depara_motivo_parada", "nu_cod_motivo_parada", "tx_motivo_parada",
             )
 
         # Tempo parado
         parada_ha = None
         if status in _STATUS_NAO_PRODUTIVO:
-            df_parada = run_query("""
-                SELECT TOP 1 lr.dt_created_at
-                FROM dbo.tb_log_registrador lr
-                JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-                WHERE lr.id_ihm = :id AND r.tx_descricao = 'status_maquina'
-                ORDER BY lr.dt_created_at DESC
-            """, {"id": machine_id})
-            if not df_parada.empty:
-                delta      = datetime.now() - df_parada.iloc[0]["dt_created_at"]
+            _st = _status_ts_por_ihm.get(machine_id)
+            if _st is not None:
+                delta      = datetime.now() - _st[1]
                 h, resto   = divmod(max(0, int(delta.total_seconds())), 3600)
                 parada_ha  = f"{h:02d}:{resto // 60:02d}"
 
@@ -3220,34 +3600,8 @@ def get_line_detail(line_id: int) -> dict:
 # ORDENS DE PRODUÇÃO
 # =========================
 
-def ensure_ordens_table():
-    """Cria tb_ordem_producao se ainda não existir."""
-    run_query_update("""
-        IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'tb_ordem_producao')
-        BEGIN
-            CREATE TABLE dbo.tb_ordem_producao (
-                id_ordem          INT IDENTITY(1,1) PRIMARY KEY,
-                nu_numero_op      VARCHAR(50)  NOT NULL,
-                id_linha_producao INT          NOT NULL,
-                tx_peca           VARCHAR(100) NOT NULL DEFAULT '',
-                nu_quantidade     INT          NOT NULL DEFAULT 0,
-                nu_meta_hora      INT          NOT NULL DEFAULT 0,
-                tx_status         VARCHAR(20)  NOT NULL DEFAULT 'fila',
-                nu_prioridade     INT          NOT NULL DEFAULT 0,
-                dt_criacao        DATETIME     NOT NULL DEFAULT GETDATE(),
-                dt_inicio         DATETIME     NULL,
-                dt_fim            DATETIME     NULL,
-                tx_observacoes    VARCHAR(500) NULL,
-                nu_produzido      INT          NOT NULL DEFAULT 0,
-                nu_refugo         INT          NOT NULL DEFAULT 0
-            )
-        END
-    """)
-
-
 def get_all_ordens() -> list:
     """Retorna todas as ordens de produção ordenadas por prioridade e data."""
-    _ensure_schema()
     df = run_query("""
         SELECT
             o.id_ordem, o.nu_numero_op,
@@ -3302,7 +3656,6 @@ def proximo_numero_op() -> str:
 
 def create_ordem(numero_op, linha_id, peca, quantidade, prioridade, observacoes, peca_id: int = None) -> int:
     """Cria nova ordem de produção na fila (sem calcular metas) e retorna o id gerado."""
-    _ensure_schema()
     return run_query_insert("""
         INSERT INTO dbo.tb_ordem_producao
             (nu_numero_op, id_linha_producao, tx_peca, nu_quantidade,
@@ -3820,7 +4173,6 @@ def delete_ordem(ordem_id: int) -> dict:
 
 def get_producao_teorica(machine_id: int) -> int:
     """Retorna a produção teórica (pç/h) configurada para a máquina."""
-    _ensure_schema()
     df = run_query("""
         SELECT nu_producao_teorica
         FROM dbo.tb_config_producao_teorica
@@ -3831,7 +4183,6 @@ def get_producao_teorica(machine_id: int) -> int:
 
 def update_producao_teorica(machine_id: int, value: int) -> None:
     """Salva/atualiza a produção teórica de uma máquina."""
-    _ensure_schema()
     run_query_update("""
         MERGE dbo.tb_config_producao_teorica AS tgt
         USING (SELECT :id AS id_ihm, :val AS nu_producao_teorica) AS src
@@ -3846,7 +4197,6 @@ def update_producao_teorica(machine_id: int, value: int) -> None:
 
 def get_producao_teorica_linha(linha_id: int) -> int:
     """Retorna a soma da produção teórica de todas as máquinas de uma linha."""
-    _ensure_schema()
     df = run_query("""
         SELECT COALESCE(SUM(c.nu_producao_teorica), 0) AS total
         FROM dbo.tb_ihm i
@@ -3866,7 +4216,6 @@ def calcular_metas_op(linha_id: int, quantidade: int, peca_id: int = None) -> di
 
     Sem peca_id, usa a soma total da linha (compatibilidade).
     """
-    _ensure_schema()
     agora = datetime.now()
 
     # Busca turno ativo em tb_turno_ocorrencia
@@ -3991,19 +4340,23 @@ def _get_producao_linha_desde(linha_id: int, dt_inicio: datetime) -> int:
         )
     if df_term_l.empty:
         return 0
+
+    machine_ids = [int(m["id_ihm"]) for _, m in df_term_l.iterrows()]
+    reg_por_ihm = _resolve_registradores_por_ihm(machine_ids, "produzido")
+    if not reg_por_ihm:
+        return 0
+
+    df = run_query_telemetria("""
+        SELECT MIN(nu_valor_bruto) AS val_inicio, MAX(nu_valor_bruto) AS val_fim
+        FROM tb_log_registrador
+        WHERE id_registrador = ANY(:ids) AND dt_created_at >= :dt_inicio
+        GROUP BY id_registrador
+    """, {"ids": list(reg_por_ihm.values()), "dt_inicio": dt_inicio})
+
     total = 0
-    for _, m in df_term_l.iterrows():
-        df = run_query("""
-            SELECT MIN(lr.nu_valor_bruto) AS val_inicio,
-                   MAX(lr.nu_valor_bruto) AS val_fim
-            FROM dbo.tb_log_registrador lr
-            JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-            WHERE lr.id_ihm      = :id
-              AND r.tx_descricao = 'produzido'
-              AND lr.dt_created_at >= :dt_inicio
-        """, {"id": int(m["id_ihm"]), "dt_inicio": dt_inicio})
-        if not df.empty and df.iloc[0]["val_inicio"] is not None:
-            delta = float(df.iloc[0]["val_fim"]) - float(df.iloc[0]["val_inicio"])
+    for _, row in df.iterrows():
+        if row["val_inicio"] is not None:
+            delta = float(row["val_fim"]) - float(row["val_inicio"])
             if delta > 0:
                 total += int(delta)
     return total
@@ -4063,20 +4416,24 @@ def _get_producao_refugo_op(linha_id: int, dt_inicio: datetime, peca_id: int = N
             return {"produzido": 0, "refugo": 0}
         terminal_ihms = [int(r["id_ihm"]) for _, r in df_maquinas.iterrows()]
 
-    ids_placeholder = ",".join(str(i) for i in terminal_ihms)
-    df = run_query(f"""
+    reg_produzido = _resolve_registradores_por_ihm(terminal_ihms, "produzido")
+    reg_reprovado = _resolve_registradores_por_ihm(terminal_ihms, "reprovado")
+    ids_all = list(reg_produzido.values()) + list(reg_reprovado.values())
+    if not ids_all:
+        return {"produzido": 0, "refugo": 0}
+    ids_produzido = set(reg_produzido.values())
+    ids_reprovado = set(reg_reprovado.values())
+
+    df = run_query_telemetria("""
         SELECT
-            lr.id_ihm,
-            r.tx_descricao,
-            MAX(CASE WHEN lr.dt_created_at <  :dt THEN lr.nu_valor_bruto ELSE NULL END) AS v_base,
-            MAX(CASE WHEN lr.dt_created_at >= :dt THEN lr.nu_valor_bruto ELSE NULL END) AS v_curr,
-            MIN(CASE WHEN lr.dt_created_at >= :dt THEN lr.nu_valor_bruto ELSE NULL END) AS v_first
-        FROM dbo.tb_log_registrador lr
-        JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-        WHERE lr.id_ihm IN ({ids_placeholder})
-          AND r.tx_descricao IN ('produzido', 'reprovado')
-        GROUP BY lr.id_ihm, r.tx_descricao
-    """, {"dt": dt_inicio})
+            id_registrador,
+            MAX(CASE WHEN dt_created_at <  :dt THEN nu_valor_bruto ELSE NULL END) AS v_base,
+            MAX(CASE WHEN dt_created_at >= :dt THEN nu_valor_bruto ELSE NULL END) AS v_curr,
+            MIN(CASE WHEN dt_created_at >= :dt THEN nu_valor_bruto ELSE NULL END) AS v_first
+        FROM tb_log_registrador
+        WHERE id_registrador = ANY(:ids)
+        GROUP BY id_registrador
+    """, {"ids": ids_all, "dt": dt_inicio})
 
     conformes = 0
     refugo    = 0
@@ -4092,9 +4449,10 @@ def _get_producao_refugo_op(linha_id: int, dt_inicio: datetime, peca_id: int = N
         delta = v_curr - baseline
         if delta <= 0:
             continue
-        if row["tx_descricao"] == "produzido":
+        reg = int(row["id_registrador"])
+        if reg in ids_produzido:
             conformes += int(delta)
-        else:
+        elif reg in ids_reprovado:
             refugo += int(delta)
 
     return {"produzido": conformes, "refugo": refugo}
@@ -4168,7 +4526,6 @@ def _finalizar_op_automatico(ordem_id: int, nu_produzido: int, nu_refugo: int) -
 
 def get_pecas_by_linha(linha_id: int) -> list:
     """Lista as peças configuradas para uma linha, com seus roteiros."""
-    _ensure_schema()
     df = run_query("""
         SELECT id_peca, tx_name, COALESCE(nu_meta, 0) AS nu_meta
         FROM dbo.tb_peca
@@ -4187,7 +4544,6 @@ def get_pecas_by_linha(linha_id: int) -> list:
 
 
 def update_peca_meta(peca_id: int, meta: int) -> None:
-    _ensure_schema()
     run_query_update(
         "UPDATE dbo.tb_peca SET nu_meta = :meta WHERE id_peca = :id",
         {"meta": max(0, meta), "id": peca_id},
@@ -4195,7 +4551,6 @@ def update_peca_meta(peca_id: int, meta: int) -> None:
 
 
 def create_peca(linha_id: int, nome: str) -> int:
-    _ensure_schema()
     return run_query_insert("""
         INSERT INTO dbo.tb_peca (tx_name, id_linha_producao, tempo_producao) OUTPUT INSERTED.id_peca
         VALUES (:nome, :lid, 0)
@@ -4203,14 +4558,12 @@ def create_peca(linha_id: int, nome: str) -> int:
 
 
 def delete_peca(peca_id: int) -> None:
-    _ensure_schema()
     run_query_update("DELETE FROM dbo.tb_peca_rota WHERE id_peca = :id", {"id": peca_id})
     run_query_update("DELETE FROM dbo.tb_peca WHERE id_peca = :id", {"id": peca_id})
 
 
 def get_rota_peca(peca_id: int) -> list:
     """Retorna o roteiro ordenado de uma peça: lista de {id_ihm, nome, nu_ordem, producao_teorica, tipo_maquina}."""
-    _ensure_schema()
     df = run_query("""
         SELECT r.id_ihm, i.tx_name AS nome, r.nu_ordem,
                COALESCE(r.nu_producao_teorica, 0) AS nu_producao_teorica,
@@ -4254,7 +4607,6 @@ def _init_op_pecas(op_id: int, quantidade: int, n_etapas: int) -> None:
     """Insere as peças de uma OP na tabela de rastreamento (idempotente)."""
     if n_etapas <= 0:
         return
-    _ensure_schema()
     df = run_query(
         "SELECT COUNT(*) AS n FROM dbo.tb_op_peca_producao WHERE id_ordem = :id",
         {"id": op_id}
@@ -4281,7 +4633,6 @@ def _init_op_pecas(op_id: int, quantidade: int, n_etapas: int) -> None:
 
 def update_rota_peca(peca_id: int, steps: list) -> None:
     """Salva o roteiro de uma peça. steps = lista de {id_ihm, producao_teorica}."""
-    _ensure_schema()
     run_query_update("DELETE FROM dbo.tb_peca_rota WHERE id_peca = :id", {"id": peca_id})
     for ordem, step in enumerate(steps, start=1):
         run_query_update("""
@@ -4357,7 +4708,6 @@ def recalcular_turno_ordens_ativas() -> None:
     """
     global _meta_dirty, _last_meta_recalc_ts, _ocorrencias_ts
 
-    _ensure_schema()
     agora    = datetime.now()
     agora_mt = _time.monotonic()
 
@@ -4507,7 +4857,6 @@ def save_op_distribuicao(op_id: int, distribuicao: list) -> None:
     e recalcula as metas das máquinas da linha imediatamente.
     distribuicao = lista de {id_ihm, tipo_maquina, percentual}
     """
-    _ensure_schema()
     # Remove entradas existentes e reinsere
     run_query_update("DELETE FROM dbo.tb_op_distribuicao WHERE id_ordem = :id", {"id": op_id})
     for entry in distribuicao:
@@ -4533,26 +4882,27 @@ def _get_machine_stats_op(ihm_id: int, dt_inicio, dt_fim=None) -> dict:
     aprovado  = 0
     reprovado = 0
     for desc in ("produzido", "reprovado"):
+        reg_id = _resolve_registrador_id(ihm_id, desc)
+        if reg_id is None:
+            continue
         if dt_fim is not None:
-            df = run_query("""
+            df = run_query_telemetria("""
                 SELECT
-                    MAX(CASE WHEN lr.dt_created_at <  :dt_ini THEN lr.nu_valor_bruto ELSE NULL END) AS v_base,
-                    MAX(CASE WHEN lr.dt_created_at >= :dt_ini AND lr.dt_created_at <= :dt_fim THEN lr.nu_valor_bruto ELSE NULL END) AS v_curr,
-                    MIN(CASE WHEN lr.dt_created_at >= :dt_ini AND lr.dt_created_at <= :dt_fim THEN lr.nu_valor_bruto ELSE NULL END) AS v_first
-                FROM dbo.tb_log_registrador lr
-                JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-                WHERE lr.id_ihm = :id AND r.tx_descricao = :desc
-            """, {"id": ihm_id, "desc": desc, "dt_ini": dt_inicio, "dt_fim": dt_fim})
+                    MAX(CASE WHEN dt_created_at <  :dt_ini THEN nu_valor_bruto ELSE NULL END) AS v_base,
+                    MAX(CASE WHEN dt_created_at >= :dt_ini AND dt_created_at <= :dt_fim THEN nu_valor_bruto ELSE NULL END) AS v_curr,
+                    MIN(CASE WHEN dt_created_at >= :dt_ini AND dt_created_at <= :dt_fim THEN nu_valor_bruto ELSE NULL END) AS v_first
+                FROM tb_log_registrador
+                WHERE id_registrador = :reg
+            """, {"reg": reg_id, "dt_ini": dt_inicio, "dt_fim": dt_fim})
         else:
-            df = run_query("""
+            df = run_query_telemetria("""
                 SELECT
-                    MAX(CASE WHEN lr.dt_created_at <  :dt THEN lr.nu_valor_bruto ELSE NULL END) AS v_base,
-                    MAX(CASE WHEN lr.dt_created_at >= :dt THEN lr.nu_valor_bruto ELSE NULL END) AS v_curr,
-                    MIN(CASE WHEN lr.dt_created_at >= :dt THEN lr.nu_valor_bruto ELSE NULL END) AS v_first
-                FROM dbo.tb_log_registrador lr
-                JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-                WHERE lr.id_ihm = :id AND r.tx_descricao = :desc
-            """, {"id": ihm_id, "desc": desc, "dt": dt_inicio})
+                    MAX(CASE WHEN dt_created_at <  :dt THEN nu_valor_bruto ELSE NULL END) AS v_base,
+                    MAX(CASE WHEN dt_created_at >= :dt THEN nu_valor_bruto ELSE NULL END) AS v_curr,
+                    MIN(CASE WHEN dt_created_at >= :dt THEN nu_valor_bruto ELSE NULL END) AS v_first
+                FROM tb_log_registrador
+                WHERE id_registrador = :reg
+            """, {"reg": reg_id, "dt": dt_inicio})
         if not df.empty and df.iloc[0]["v_curr"] is not None:
             row = df.iloc[0]
             v_curr  = float(row["v_curr"])
@@ -4569,13 +4919,12 @@ def _get_machine_stats_op(ihm_id: int, dt_inicio, dt_fim=None) -> dict:
     if dt_fim is not None:
         status = "parada"
     else:
-        df_st = run_query("""
-            SELECT TOP 1 lr.nu_valor_bruto
-            FROM dbo.tb_log_registrador lr
-            JOIN dbo.tb_registrador r ON r.id_registrador = lr.id_registrador
-            WHERE lr.id_ihm = :id AND r.tx_descricao = 'status_maquina'
-            ORDER BY lr.dt_created_at DESC
-        """, {"id": ihm_id})
+        reg_status = _resolve_registrador_id(ihm_id, "status_maquina")
+        df_st = run_query_telemetria("""
+            SELECT nu_valor_bruto FROM tb_log_registrador
+            WHERE id_registrador = :reg
+            ORDER BY dt_created_at DESC LIMIT 1
+        """, {"reg": reg_status}) if reg_status is not None else pd.DataFrame()
         status = "parada"
         if not df_st.empty:
             v = int(df_st.iloc[0]["nu_valor_bruto"])
@@ -4593,7 +4942,6 @@ def get_op_fluxo(op_id: int) -> dict:
     - Máquinas paralelas (mesmo tipo, mesma linha) também inclusas
     - Quando em_producao: adiciona stats live (aprovado/reprovado/status) por máquina
     """
-    _ensure_schema()
 
     # Busca OP
     df_op = run_query("""
@@ -4752,7 +5100,6 @@ def setup_ghost_data() -> None:
     - Configura producao_teorica das IHMs da Linha Pintura
     - Cria o turno fantasma do dia atual (19h–22h) se ainda não existir
     """
-    _ensure_schema()
     try:
         df_linha = run_query("""
             SELECT id_linha_producao FROM dbo.tb_linha_producao
@@ -4850,75 +5197,8 @@ def setup_ghost_data() -> None:
 
 # ─── Sistema de Alertas ────────────────────────────────────────────────────────
 
-_alertas_schema_ensured = False
 _last_alert_detection:  float = 0.0
 _ALERT_DETECTION_INTERVAL = 10.0
-
-_DEFAULTS_ALERTA = [
-    {"tx_tipo": "maquina_parada",        "tx_nome": "Máquina parada",          "nu_limiar": 15,  "tx_severidade": "critico", "tx_descricao": "Alerta quando uma máquina ficar parada por mais de N minutos."},
-    {"tx_tipo": "manutencao_prolongada", "tx_nome": "Manutenção prolongada",   "nu_limiar": 60,  "tx_severidade": "critico", "tx_descricao": "Alerta quando uma máquina estiver em manutenção por mais de N minutos."},
-    {"tx_tipo": "oee_baixo",             "tx_nome": "OEE abaixo do limiar",    "nu_limiar": 60,  "tx_severidade": "aviso",   "tx_descricao": "Alerta quando o OEE de uma máquina em produção cair abaixo de N%."},
-    {"tx_tipo": "refugo_alto",           "tx_nome": "Taxa de refugo elevada",  "nu_limiar": 15,  "tx_severidade": "aviso",   "tx_descricao": "Alerta quando a taxa de refugo ultrapassar N% (mínimo 10 peças)."},
-    {"tx_tipo": "op_atrasada",           "tx_nome": "OP com atraso",           "nu_limiar": 60,  "tx_severidade": "aviso",   "tx_descricao": "Alerta quando uma OP estiver em produção por mais de N min com menos de 50% concluída."},
-]
-
-
-def _ensure_alertas_schema():
-    global _alertas_schema_ensured
-    if _alertas_schema_ensured:
-        return
-    run_query_update("""
-        IF NOT EXISTS (SELECT * FROM sys.objects
-                       WHERE object_id = OBJECT_ID(N'dbo.tb_alerta_config') AND type = 'U')
-        BEGIN
-            CREATE TABLE dbo.tb_alerta_config (
-                id_config         INT IDENTITY(1,1) PRIMARY KEY,
-                tx_tipo           VARCHAR(50)    NOT NULL,
-                tx_nome           NVARCHAR(120)  NOT NULL,
-                tx_descricao      NVARCHAR(500)  NULL,
-                nu_limiar         DECIMAL(10,2)  NOT NULL DEFAULT 15,
-                tx_severidade     VARCHAR(20)    NOT NULL DEFAULT 'aviso',
-                id_linha_producao INT            NULL,
-                fl_ativo          BIT            NOT NULL DEFAULT 1,
-                dt_criacao        DATETIME       DEFAULT GETDATE()
-            )
-        END
-    """)
-    run_query_update("""
-        IF NOT EXISTS (SELECT * FROM sys.objects
-                       WHERE object_id = OBJECT_ID(N'dbo.tb_alerta') AND type = 'U')
-        BEGIN
-            CREATE TABLE dbo.tb_alerta (
-                id_alerta            INT IDENTITY(1,1) PRIMARY KEY,
-                id_config            INT             NULL,
-                tx_tipo              VARCHAR(50)     NOT NULL,
-                tx_severidade        VARCHAR(20)     NOT NULL DEFAULT 'aviso',
-                tx_titulo            NVARCHAR(255)   NOT NULL,
-                tx_descricao         NVARCHAR(1000)  NULL,
-                id_linha_producao    INT             NULL,
-                id_ihm               INT             NULL,
-                id_ordem             INT             NULL,
-                nu_valor             DECIMAL(10,2)   NULL,
-                nu_limiar            DECIMAL(10,2)   NULL,
-                tx_status            VARCHAR(20)     NOT NULL DEFAULT 'ativo',
-                tx_reconhecido_por   NVARCHAR(120)   NULL,
-                dt_reconhecido       DATETIME        NULL,
-                tx_resolucao         NVARCHAR(500)   NULL,
-                dt_criacao           DATETIME        DEFAULT GETDATE(),
-                dt_resolucao         DATETIME        NULL
-            )
-        END
-    """)
-    df_count = run_query("SELECT COUNT(*) AS n FROM dbo.tb_alerta_config", {})
-    if not df_count.empty and int(df_count.iloc[0]["n"]) == 0:
-        for d in _DEFAULTS_ALERTA:
-            run_query_update("""
-                INSERT INTO dbo.tb_alerta_config
-                    (tx_tipo, tx_nome, tx_descricao, nu_limiar, tx_severidade, fl_ativo)
-                VALUES (:tipo, :nome, :desc, :limiar, :sev, 1)
-            """, {"tipo": d["tx_tipo"], "nome": d["tx_nome"], "desc": d["tx_descricao"],
-                  "limiar": d["nu_limiar"], "sev": d["tx_severidade"]})
-    _alertas_schema_ensured = True
 
 
 def _criar_alerta_interno(tipo, severidade, titulo, descricao,
@@ -5021,8 +5301,73 @@ def _check_op_atrasada(cfg, alert_keys):
                       alert_keys=alert_keys)
 
 
+def _snapshot_status_maquinas(com_duracao: bool = True) -> pd.DataFrame:
+    """Última leitura de status/produzido/reprovado de cada máquina que tem registrador `status`
+    (as máquinas simuladas/legadas), com há quantos minutos está nesse status.
+
+    Antes era uma query só com OUTER APPLY no SQL Server; a telemetria vive no
+    Postgres/TimescaleDB, então: cadastro no SQL Server -> ids de registrador -> uma consulta
+    de telemetria em lote (mesmo padrão de _ultimas_leituras_por_ihm).
+    Colunas: id_ihm, nome, id_linha_producao, nome_linha, status_val, produzido, reprovado,
+    meta, minutos_no_status. Só devolve máquinas COM status lido."""
+    df_m = run_query("""
+        SELECT m.id_ihm, m.tx_name AS nome, m.id_linha_producao,
+               l.tx_name AS nome_linha, COALESCE(m.nu_meta_turno, 0) AS meta
+        FROM dbo.tb_ihm m
+        JOIN dbo.tb_linha_producao l ON l.id_linha_producao = m.id_linha_producao
+    """, {})
+    colunas = ["id_ihm", "nome", "id_linha_producao", "nome_linha", "status_val",
+               "produzido", "reprovado", "meta", "minutos_no_status"]
+    if df_m.empty:
+        return pd.DataFrame(columns=colunas)
+
+    ids = df_m["id_ihm"].astype(int).tolist()
+    reg = {desc: _resolve_registradores_por_ihm(ids, desc) for desc in ("status", "produzido", "reprovado")}
+    todos = [r for m in reg.values() for r in m.values()]
+    if not reg["status"] or not todos:
+        return pd.DataFrame(columns=colunas)
+
+    df_val = run_query_telemetria("""
+        SELECT DISTINCT ON (id_registrador) id_registrador, nu_valor_bruto
+        FROM tb_log_registrador
+        WHERE id_registrador = ANY(:ids)
+        ORDER BY id_registrador, dt_created_at DESC
+    """, {"ids": todos})
+    ultimo = {int(r["id_registrador"]): int(round(float(r["nu_valor_bruto"]))) for _, r in df_val.iterrows()}
+
+    minutos: Dict[int, float] = {}
+    if com_duracao:
+        pares = [(ihm, r, ultimo[r]) for ihm, r in reg["status"].items() if r in ultimo]
+        if pares:
+            df_dur = run_query_telemetria("""
+                SELECT s.id_ihm,
+                       (SELECT max(l.dt_created_at) FROM tb_log_registrador l
+                         WHERE l.id_ihm = s.id_ihm AND l.id_registrador = s.id_reg
+                           AND round(l.nu_valor_bruto)::int <> s.val) AS ultima_diferente
+                FROM unnest(CAST(:ihms AS int[]), CAST(:regs AS int[]), CAST(:vals AS int[]))
+                     AS s(id_ihm, id_reg, val)
+            """, {"ihms": [p[0] for p in pares], "regs": [p[1] for p in pares], "vals": [p[2] for p in pares]})
+            agora = datetime.now()
+            for _, r in df_dur.iterrows():
+                if r["ultima_diferente"] is not None and not pd.isna(r["ultima_diferente"]):
+                    minutos[int(r["id_ihm"])] = int((agora - r["ultima_diferente"].to_pydatetime()).total_seconds() // 60)
+
+    linhas = []
+    for _, m in df_m.iterrows():
+        ihm = int(m["id_ihm"])
+        r_status = reg["status"].get(ihm)
+        if r_status is None or r_status not in ultimo:
+            continue                                      # equivale ao WHERE s.status_val IS NOT NULL
+        linhas.append({
+            "id_ihm": ihm, "nome": m["nome"], "id_linha_producao": int(m["id_linha_producao"]),
+            "nome_linha": m["nome_linha"], "status_val": ultimo[r_status],
+            "produzido": ultimo.get(reg["produzido"].get(ihm)), "reprovado": ultimo.get(reg["reprovado"].get(ihm)),
+            "meta": int(m["meta"]), "minutos_no_status": minutos.get(ihm),
+        })
+    return pd.DataFrame(linhas, columns=colunas)
+
+
 def _detectar_e_criar_alertas():
-    _ensure_alertas_schema()
 
     df_cfgs = run_query("""
         SELECT id_config, tx_tipo, nu_limiar, tx_severidade, tx_nome, id_linha_producao
@@ -5042,54 +5387,7 @@ def _detectar_e_criar_alertas():
         ord_ = int(row["id_ordem"]) if row["id_ordem"] is not None and not pd.isna(row["id_ordem"]) else None
         alert_keys[(row["tx_tipo"], ihm, ord_)] = int(row["id_alerta"])
 
-    df_m = run_query("""
-        WITH ms AS (
-            SELECT
-                m.id_ihm, m.tx_name AS nome, m.id_linha_producao,
-                l.tx_name AS nome_linha,
-                s.status_val,
-                p.produzido,
-                r.reprovado,
-                COALESCE(m.nu_meta_turno, 0) AS meta
-            FROM dbo.tb_ihm m
-            JOIN dbo.tb_linha_producao l
-              ON l.id_linha_producao = m.id_linha_producao
-            OUTER APPLY (
-                SELECT TOP 1 CAST(lr.nu_valor_bruto AS INT) AS status_val
-                FROM dbo.tb_log_registrador lr
-                JOIN dbo.tb_registrador reg ON reg.id_registrador = lr.id_registrador
-                WHERE lr.id_ihm = m.id_ihm AND reg.tx_descricao = 'status'
-                ORDER BY lr.dt_created_at DESC
-            ) s
-            OUTER APPLY (
-                SELECT TOP 1 CAST(lr.nu_valor_bruto AS INT) AS produzido
-                FROM dbo.tb_log_registrador lr
-                JOIN dbo.tb_registrador reg ON reg.id_registrador = lr.id_registrador
-                WHERE lr.id_ihm = m.id_ihm AND reg.tx_descricao = 'produzido'
-                ORDER BY lr.dt_created_at DESC
-            ) p
-            OUTER APPLY (
-                SELECT TOP 1 CAST(lr.nu_valor_bruto AS INT) AS reprovado
-                FROM dbo.tb_log_registrador lr
-                JOIN dbo.tb_registrador reg ON reg.id_registrador = lr.id_registrador
-                WHERE lr.id_ihm = m.id_ihm AND reg.tx_descricao = 'reprovado'
-                ORDER BY lr.dt_created_at DESC
-            ) r
-            WHERE s.status_val IS NOT NULL
-        )
-        SELECT ms.*, dur.minutos_no_status
-        FROM ms
-        OUTER APPLY (
-            SELECT TOP 1
-                DATEDIFF(MINUTE, lr.dt_created_at, GETDATE()) AS minutos_no_status
-            FROM dbo.tb_log_registrador lr
-            JOIN dbo.tb_registrador reg ON reg.id_registrador = lr.id_registrador
-            WHERE lr.id_ihm          = ms.id_ihm
-              AND reg.tx_descricao   = 'status'
-              AND CAST(lr.nu_valor_bruto AS INT) <> ms.status_val
-            ORDER BY lr.dt_created_at DESC
-        ) dur
-    """, {})
+    df_m = _snapshot_status_maquinas(com_duracao=True)
 
     oee_map: dict = {}
     try:
@@ -5170,7 +5468,6 @@ def detectar_alertas_throttled():
 
 def get_alertas(status: str = None, severidade: str = None, linha_id: int = None,
                 tipo: str = None, limite: int = 200) -> list:
-    _ensure_alertas_schema()
     where  = ["1=1"]
     params: dict = {"lim": limite}
     if status:
@@ -5232,7 +5529,6 @@ def get_alertas(status: str = None, severidade: str = None, linha_id: int = None
 
 
 def get_alertas_stats() -> dict:
-    _ensure_alertas_schema()
     df = run_query("""
         SELECT
             SUM(CASE WHEN tx_status IN ('ativo','reconhecido')                             THEN 1 ELSE 0 END) AS total_ativos,
@@ -5254,7 +5550,6 @@ def get_alertas_stats() -> dict:
 
 
 def reconhecer_alerta(id_alerta: int, reconhecido_por: str = "Operador") -> None:
-    _ensure_alertas_schema()
     run_query_update("""
         UPDATE dbo.tb_alerta
         SET tx_status = 'reconhecido', tx_reconhecido_por = :por, dt_reconhecido = GETDATE()
@@ -5263,7 +5558,6 @@ def reconhecer_alerta(id_alerta: int, reconhecido_por: str = "Operador") -> None
 
 
 def resolver_alerta(id_alerta: int, resolucao: str = None) -> None:
-    _ensure_alertas_schema()
     run_query_update("""
         UPDATE dbo.tb_alerta
         SET tx_status    = 'resolvido',
@@ -5274,7 +5568,6 @@ def resolver_alerta(id_alerta: int, resolucao: str = None) -> None:
 
 
 def get_alertas_config() -> list:
-    _ensure_alertas_schema()
     df = run_query("""
         SELECT c.id_config, c.tx_tipo, c.tx_nome, c.tx_descricao, c.nu_limiar,
                c.tx_severidade, c.id_linha_producao, l.tx_name AS nome_linha, c.fl_ativo
@@ -5299,7 +5592,6 @@ def get_alertas_config() -> list:
 
 
 def save_alerta_config(data: dict) -> int:
-    _ensure_alertas_schema()
     id_cfg = data.get("id")
     p = {
         "tipo":     data["tipo"],
@@ -5328,81 +5620,25 @@ def save_alerta_config(data: dict) -> int:
 
 
 def delete_alerta_config(id_config: int) -> None:
-    _ensure_alertas_schema()
     run_query_update("DELETE FROM dbo.tb_alerta_config WHERE id_config=:id", {"id": id_config})
 
 
 def toggle_alerta_config(id_config: int, ativo: bool) -> None:
-    _ensure_alertas_schema()
     run_query_update("UPDATE dbo.tb_alerta_config SET fl_ativo=:a WHERE id_config=:id",
                      {"a": 1 if ativo else 0, "id": id_config})
 
 
 # ─── Manutenção / Ordens de Serviço ─────────────────────────────────────────
 
-_os_schema_ensured: bool  = False
 _last_os_detection: float = 0.0
 _OS_DETECTION_INTERVAL    = 15.0          # segundos entre detecções
 
 
-def _ensure_os_schema() -> None:
-    global _os_schema_ensured
-    if _os_schema_ensured:
-        return
-    try:
-        run_query_update("""
-            IF NOT EXISTS (
-                SELECT 1 FROM sys.tables
-                WHERE name='tb_ordem_servico' AND schema_id=SCHEMA_ID('dbo')
-            )
-            CREATE TABLE dbo.tb_ordem_servico (
-                id_os                   INT IDENTITY(1,1) PRIMARY KEY,
-                id_ihm                  INT NOT NULL,
-                tx_nome_ihm             VARCHAR(200),
-                id_linha_producao       INT,
-                tx_nome_linha           VARCHAR(200),
-                tx_status               VARCHAR(20)  NOT NULL DEFAULT 'aberta',
-                tx_tipo                 VARCHAR(20)  NOT NULL DEFAULT 'automatica',
-                tx_abertura_motivo      VARCHAR(500),
-                tx_problema             VARCHAR(1000),
-                tx_solucao              VARCHAR(1000),
-                tx_manutentor           VARCHAR(200),
-                tx_cancelamento         VARCHAR(500),
-                dt_abertura             DATETIME     NOT NULL DEFAULT GETDATE(),
-                dt_inicio_atendimento   DATETIME,
-                dt_conclusao            DATETIME,
-                nu_tempo_espera_min     INT,
-                nu_tempo_reparo_min     INT,
-                nu_tempo_total_min      INT
-            )
-        """, {})
-        _os_schema_ensured = True
-    except Exception:
-        pass
-
-
 def _detectar_os_manutencao() -> None:
     """Auto-cria e atualiza OS com base nas transições de status das máquinas."""
-    _ensure_os_schema()
     try:
-        df_machines = run_query("""
-            WITH ms AS (
-                SELECT m.id_ihm, m.tx_name AS nome_ihm,
-                       m.id_linha_producao, l.tx_name AS nome_linha,
-                       s.status_val
-                FROM dbo.tb_ihm m
-                JOIN dbo.tb_linha_producao l ON l.id_linha_producao = m.id_linha_producao
-                OUTER APPLY (
-                    SELECT TOP 1 CAST(lr.nu_valor_bruto AS INT) AS status_val
-                    FROM dbo.tb_log_registrador lr
-                    JOIN dbo.tb_registrador reg ON reg.id_registrador = lr.id_registrador
-                    WHERE lr.id_ihm = m.id_ihm AND reg.tx_descricao = 'status'
-                    ORDER BY lr.dt_created_at DESC
-                ) s
-            )
-            SELECT id_ihm, nome_ihm, id_linha_producao, nome_linha, status_val
-            FROM ms WHERE status_val IS NOT NULL
-        """, {})
+        df_machines = _snapshot_status_maquinas(com_duracao=False).rename(
+            columns={"nome": "nome_ihm"})[["id_ihm", "nome_ihm", "id_linha_producao", "nome_linha", "status_val"]]
 
         if df_machines.empty:
             return
@@ -5497,7 +5733,6 @@ def get_os_manutencao(
     maquina_id: Optional[int] = None,
     limite:     int = 200,
 ) -> list:
-    _ensure_os_schema()
     filters = ["1=1"]
     params: dict = {"lim": limite}
     if status:
@@ -5564,7 +5799,6 @@ def get_os_manutencao(
 
 
 def create_os_manual(data: dict) -> int:
-    _ensure_os_schema()
     return int(run_query_insert("""
         INSERT INTO dbo.tb_ordem_servico
             (id_ihm, tx_nome_ihm, id_linha_producao, tx_nome_linha,
@@ -5582,7 +5816,6 @@ def create_os_manual(data: dict) -> int:
 
 
 def iniciar_atendimento_os(id_os: int, manutentor: str = "") -> None:
-    _ensure_os_schema()
     run_query_update("""
         UPDATE dbo.tb_ordem_servico
         SET tx_status='em_andamento',
@@ -5594,7 +5827,6 @@ def iniciar_atendimento_os(id_os: int, manutentor: str = "") -> None:
 
 
 def concluir_os(id_os: int, problema: str = "", solucao: str = "", manutentor: str = "") -> None:
-    _ensure_os_schema()
     run_query_update("""
         UPDATE dbo.tb_ordem_servico
         SET tx_status='concluida',
@@ -5612,7 +5844,6 @@ def concluir_os(id_os: int, problema: str = "", solucao: str = "", manutentor: s
 
 
 def cancelar_os(id_os: int, motivo: str = "") -> None:
-    _ensure_os_schema()
     run_query_update("""
         UPDATE dbo.tb_ordem_servico
         SET tx_status='cancelada',
@@ -5624,7 +5855,6 @@ def cancelar_os(id_os: int, motivo: str = "") -> None:
 
 
 def get_manutencao_stats() -> dict:
-    _ensure_os_schema()
     df = run_query("""
         SELECT
             SUM(CASE WHEN tx_status IN ('aberta','em_andamento') THEN 1 ELSE 0 END) AS abertas,

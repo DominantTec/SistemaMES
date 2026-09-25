@@ -25,28 +25,94 @@ services:
       retries: 10
       start_period: 120s
 
-  # --- SEU COLETOR MODBUS - mantém como está ---
+  # --- Telemetria (tb_log_registrador) — Postgres/TimescaleDB, em paralelo ao SQL
+  # Server durante a janela de validação. Ver Fase 1 / project_migracao_timescale. ---
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    container_name: pcp-timescaledb
+    ports:
+      - 55432:5432
+    environment:
+      - POSTGRES_USER=${TS_DB_USER}
+      - POSTGRES_PASSWORD=${TS_DB_PASSWORD}
+      - POSTGRES_DB=${TS_DB_NAME}
+      - TZ=America/Sao_Paulo
+    volumes:
+      - timescale-data:/var/lib/postgresql/data
+    env_file:
+      - .env
+    networks:
+      - network1
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${TS_DB_USER} -d ${TS_DB_NAME}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  # --- COLETOR (serviço independente, ../coletor): fala Modbus com os CLPs e expõe
+  # REST + WebSocket (+ MQTT/histórico opcionais). Não conhece o MES.
+  coletor:
+    build:
+      network: host
+      context: ../coletor
+    container_name: pcp-coletor
+    ports:
+      - "8100:8100"
+    environment:
+      - TZ=America/Sao_Paulo
+      - COLETOR_ADMIN_KEY=${COLETOR_ADMIN_KEY}
+      - COLETOR_READ_KEY=${COLETOR_READ_KEY:-}
+      - COLETOR_SITE=${COLETOR_SITE:-default}
+      # Opcionais — deixe vazio para desligar:
+      - COLETOR_HISTORY_DSN=${COLETOR_HISTORY_DSN:-}
+      - COLETOR_MQTT_HOST=${COLETOR_MQTT_HOST:-}
+      - COLETOR_MQTT_USERNAME=${COLETOR_MQTT_USERNAME:-}
+      - COLETOR_MQTT_PASSWORD=${COLETOR_MQTT_PASSWORD:-}
+    restart: unless-stopped
+    # Os mocks de CLP (virtualizacao/*) rodam no HOST, não em container. Sem isto,
+    # host.docker.internal não resolve fora do Docker Desktop (ex.: Linux/CI).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - coletor-data:/data
+    networks:
+      - network1
+
+  # --- ADAPTADOR MES <-> COLETOR (src/monitoramento): mantém a config do coletor igual ao
+  # cadastro do MES, grava a telemetria em tb_log_registrador e leva meta/turno ao CLP.
   monitoramento:
     build:
       network: host
       context: ./monitoramento
       dockerfile: Dockerfile
+    container_name: pcp-monitoramento
     environment:
+      - TZ=America/Sao_Paulo
       - DB_HOST=${DB_HOST}
       - DB_PORT=${DB_PORT}
       - DB_USER=${DB_USER}
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_NAME=${DB_NAME}
+      - TS_DB_HOST=${TS_DB_HOST}
+      - TS_DB_PORT=${TS_DB_PORT}
+      - TS_DB_USER=${TS_DB_USER}
+      - TS_DB_PASSWORD=${TS_DB_PASSWORD}
+      - TS_DB_NAME=${TS_DB_NAME}
       - IHMS=${IHMS}
+      - COLETOR_URL=http://coletor:8100
+      - COLETOR_ADMIN_KEY=${COLETOR_ADMIN_KEY}
     restart: unless-stopped
     env_file:
       - .env
-    # Os mocks de CLP (virtualizacao/*) rodam no HOST, não em container. Sem isto,
-    # host.docker.internal não resolve fora do Docker Desktop (ex.: Linux/CI).
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       mssql:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+      coletor:
         condition: service_healthy
     command: python -m main
     networks:
@@ -60,7 +126,7 @@ services:
       dockerfile: ./api/Dockerfile
     container_name: pcp-api
     ports:
-      - "8000:8000"
+      - "8001:8000"
     env_file:
       - .env
     environment:
@@ -69,12 +135,29 @@ services:
       - DB_USER=${DB_USER}
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_NAME=${DB_NAME}
+      - TS_DB_HOST=${TS_DB_HOST}
+      - TS_DB_PORT=${TS_DB_PORT}
+      - TS_DB_USER=${TS_DB_USER}
+      - TS_DB_PASSWORD=${TS_DB_PASSWORD}
+      - TS_DB_NAME=${TS_DB_NAME}
       - TZ=America/Sao_Paulo
       - MODULES=${MODULES:-base,op,os,alertas}
+      - AUTH_SECRET_KEY=${AUTH_SECRET_KEY}
     depends_on:
       mssql:
         condition: service_healthy
-    command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
+      timescaledb:
+        condition: service_healthy
+    # Roda as migrations do Alembic (dono do schema do núcleo relacional) antes de
+    # subir a API — ver Fase 2 / project_multicliente_modulos. Alembic é idempotente
+    # (cada CREATE/INDEX guardado por IF NOT EXISTS), seguro de rodar toda vez.
+    command: sh -c "alembic upgrade head && uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
     volumes:
       - ./:/app
     networks:
@@ -88,8 +171,14 @@ services:
     container_name: pcp-frontend
     ports:
       - "3000:80"
+    environment:
+      # Fase 7 — mesma imagem pra todo cliente; docker-entrypoint.sh escreve o
+      # branding a partir destas env vars na hora do container subir.
+      - BRANDING_NOME=${BRANDING_NOME:-PCP Monitor}
+      - BRANDING_ICONE=${BRANDING_ICONE:-📈}
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     networks:
       - network1
 
@@ -99,4 +188,6 @@ networks:
     name: docker-host-bridge
 
 volumes:
+  coletor-data:
   mssql-data:
+  timescale-data:

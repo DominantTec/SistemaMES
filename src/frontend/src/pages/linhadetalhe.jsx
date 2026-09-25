@@ -1,16 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { useModule } from "../context/ModulesContext";
+import { useAuth } from "../context/AuthContext";
 import {
   BarChart, Bar, XAxis, YAxis, Cell, Tooltip,
   ResponsiveContainer, ReferenceLine,
 } from "recharts";
+import { apiFetch, wsUrl } from "../services/api";
 import "./linhadetalhe.css";
 import "./Manutencao.css";
-
-const DEFAULT_API = `http://${window.location.hostname}:8000`;
-const API_BASE = import.meta.env.VITE_API_BASE || DEFAULT_API;
-const WS_BASE  = API_BASE.replace(/^http/, "ws");
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -360,14 +357,15 @@ function fmtDtCurto(iso) {
 const OS_STATUS_LABELS = { aberta: "Aberta", em_andamento: "Em Andamento", concluida: "Concluída", cancelada: "Cancelada" };
 
 function OSLinhaSection({ lineId }) {
-  const osEnabled = useModule("os");
+  const { temPermissao } = useAuth();
+  const osEnabled = temPermissao("manutencao:ver");
   const [osList,  setOsList]  = useState([]);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     if (!osEnabled) { setLoading(false); return; }
-    fetch(`${API_BASE}/api/manutencao?linha_id=${lineId}&limite=30`)
+    apiFetch(`/api/manutencao?linha_id=${lineId}&limite=30`)
       .then(r => r.json())
       .then(d => { setOsList(Array.isArray(d) ? d : []); setLoading(false); })
       .catch(() => setLoading(false));
@@ -473,14 +471,14 @@ export default function LinhaDetalhe() {
     setData(null);
     setError(null);
 
-    fetch(`${API_BASE}/api/lines/${lineId}/detail`)
+    apiFetch(`/api/lines/${lineId}/detail`)
       .then((r) => r.json())
       .then((d) => { if (alive) setData(d); })
       .catch((e) => { if (alive) setError(String(e)); });
 
     const connect = () => {
       if (!alive) return;
-      const ws = new WebSocket(`${WS_BASE}/api/lines/${lineId}/ws`);
+      const ws = new WebSocket(wsUrl(`/api/lines/${lineId}/ws`));
       wsRef.current = ws;
       ws.onopen    = () => { retryCount = 0; };
       ws.onmessage = (ev) => { try { if (alive) setData(JSON.parse(ev.data)); } catch {} };
