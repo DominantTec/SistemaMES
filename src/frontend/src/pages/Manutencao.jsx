@@ -431,7 +431,7 @@ export default function Manutencao() {
     <div className="man-root">
       {/* ── Topbar ── */}
       <div className="man-topbar">
-        <h1>🔧 Manutenção / Ordens de Serviço</h1>
+        <h1>Manutenção / Ordens de Serviço</h1>
         <div className="man-topbar-right">
           <span className={`ws-dot ${wsStatus}`} title={wsStatus} />
           <button className="man-btn-primary" onClick={() => setShowNova(true)}>+ Nova OS</button>

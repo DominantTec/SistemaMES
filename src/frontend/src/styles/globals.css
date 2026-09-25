@@ -1,22 +1,130 @@
+/* ==========================================================================
+   PCP — identidade visual industrial
+   Mescla das marcas Dominant (navy + azul elétrico, circuito) e Automatic
+   (painel de controle: carbono, âmbar-sinal, teal de telemetria, monoespaçada).
+
+   Estrutura: "moldura escura + mesa de trabalho clara".
+   - Moldura (sidebar/topbar): navy-carbono, como um painel de comando.
+   - Mesa (conteúdo): cinza-azulado claro com painéis brancos de bordas finas —
+     legibilidade para tabelas densas e turnos longos, sem perder a linguagem HMI.
+
+   Semântica de cor (igual a um HMI real):
+     azul  = ação / marca / seleção        âmbar = atenção / sinal / item ativo
+     teal  = rodando / OK / ao vivo        vermelho = falha / parada
+   ========================================================================== */
+
+@import "@fontsource/space-grotesk/500.css";
+@import "@fontsource/space-grotesk/700.css";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-sans/700.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
 :root{
-  --bg: #f6f7f9;
-  --sidebar-bg: #eef1f4;
-  --card: #ffffff;
-  --text: #111827;
-  --muted: #6b7280;
-  --line: #e5e7eb;
-  --brand: #1f6feb;
-  --brand-accent: #1f6feb;
-  --active: #f7c948;
-  --font-display: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* ── Moldura escura (navy-carbono) ───────────────────────────────────── */
+  --shell-0: #060E1C;          /* fundo mais profundo */
+  --shell-1: #0A1628;          /* sidebar / topbar */
+  --shell-2: #0F2038;          /* superfície elevada na moldura */
+  --shell-3: #172B49;          /* hover */
+  --shell-line: #1D3252;       /* linhas de circuito */
+  --shell-text: #E6EDF7;
+  --shell-dim: #8DA2C0;
+  --shell-mute: #5F7594;
+
+  /* ── Mesa de trabalho clara ─────────────────────────────────────────── */
+  --bg: #EDF1F6;
+  --card: #FFFFFF;
+  --card-2: #F5F8FB;           /* cabeçalhos de tabela, faixas */
+  --text: #0B1B33;
+  --muted: #5A6B84;
+  --line: #D6DEEA;
+  --line-strong: #B9C6D8;
+
+  /* ── Marca ──────────────────────────────────────────────────────────── */
+  --brand: #1E40D8;            /* azul royal Dominant — ação */
+  --brand-hover: #1732B0;
+  --brand-soft: #E4EAFB;
+  --brand-accent: #29ABF2;     /* azul elétrico — foco, detalhes */
+  --signal: #F5B700;           /* âmbar-sinal Automatic — atenção / ativo */
+  --signal-ink: #7A5A00;
+  --signal-soft: #FFF6D6;
+  --live: #14B892;             /* teal de telemetria — rodando */
+  --live-ink: #0B7A62;
+  --live-soft: #DDF6EF;
+  --danger: #D92D3A;
+  --danger-ink: #A11B27;
+  --danger-soft: #FDE8EA;
+  --warn-ink: #8A5A00;
+
+  /* legado (mantido: telas antigas leem estes nomes) */
+  --sidebar-bg: #E4EAF2;      /* fundo de colunas/faixas nas telas antigas (NÃO é a lateral escura) */
+  --active: var(--signal);
+
+  /* ── Tipografia ─────────────────────────────────────────────────────── */
+  --font-display: "Space Grotesk", "IBM Plex Sans", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  /* ── Forma ──────────────────────────────────────────────────────────── */
+  --r-el: 4px;
+  --r-panel: 8px;
+  --shadow-panel: 0 1px 0 rgba(11, 27, 51, .04), 0 1px 3px rgba(11, 27, 51, .06);
+  --shadow-pop: 0 18px 50px -12px rgba(6, 14, 28, .45);
+  --ring: 0 0 0 2px var(--card), 0 0 0 4px var(--brand-accent);
+  --ease: cubic-bezier(.22, .61, .36, 1);
+
+  --sidebar-w: 248px;
+  --topbar-h: 52px;
+
+  color-scheme: light;
 }
 
 *{ box-sizing: border-box; }
+
+html{ -webkit-text-size-adjust: 100%; }
+
 body{
   margin: 0;
-  font-family: var(--font-display);
+  min-width: 320px;
+  min-height: 100vh;
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
   background: var(--bg);
   color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "tnum" 1, "zero" 0;
 }
+
 a{ color: inherit; }
+
+h1, h2, h3, h4{ font-family: var(--font-display); letter-spacing: -0.01em; }
+
+button, input, select, textarea{ font-family: inherit; }
+
+::selection{ background: var(--signal); color: #0B0E13; }
+
+/* foco visível e consistente (acessibilidade) */
+:focus-visible{
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* barras de rolagem discretas, no tom da mesa de trabalho */
+*{ scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+::-webkit-scrollbar{ width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb{ background: var(--line-strong); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover{ background: var(--muted); background-clip: padding-box; border: 2px solid transparent; }
+::-webkit-scrollbar-track{ background: transparent; }
+
+/* numerais tabulares onde há dado */
+.num, .mono{ font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce){
+  *, *::before, *::after{ animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+}

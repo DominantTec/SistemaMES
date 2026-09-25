@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { API_BASE } from "../services/api";
 import { getBranding } from "../services/branding";
+import Marca from "../components/Marca";
 import "./Login.css";
 
 export default function Login() {
@@ -56,18 +57,31 @@ export default function Login() {
 
   return (
     <div className="login-page">
+      <div className="login-grade" aria-hidden="true" />
+      <div className="login-scan" aria-hidden="true" />
+
+      <section className="login-hero" aria-hidden="true">
+        <Marca tamanho={40} className="login-marca" />
+        <h2 className="login-lema"><span className="l1">Do pedido ao chão de fábrica,</span><br /><span>em um só painel.</span></h2>
+        <ul className="login-pontos">
+          <li><b>01</b> Máquinas e linhas em tempo real</li>
+          <li><b>02</b> Planejamento, estoque e ordens</li>
+          <li><b>03</b> Agentes de IA sobre a sua produção</li>
+        </ul>
+        <div className="login-rodape">{branding.nome} · sistema de execução da manufatura</div>
+      </section>
+
       <form className="login-card" onSubmit={handleSubmit}>
-        {branding.logoUrl
-          ? <img className="login-logo-img" src={branding.logoUrl} alt={branding.nome} />
-          : <div className="login-logo">{branding.icone}</div>}
-        <h1 className="login-title">{branding.nome}</h1>
+        <span className="login-tick tl" /><span className="login-tick tr" /><span className="login-tick bl" /><span className="login-tick br" />
+        <div className="login-tag">{precisaConfiguracao ? "// primeiro acesso" : "// acesso restrito"}</div>
+        <h1 className="login-title">{precisaConfiguracao ? "Criar conta de gestor" : "Entrar"}</h1>
 
         {precisaConfiguracao ? (
           <p className="login-sub">
             Primeira vez aqui — crie a conta de gestor. Ela terá acesso completo ao sistema.
           </p>
         ) : (
-          <p className="login-sub">Entre com seu usuário e senha.</p>
+          <p className="login-sub">Use seu usuário e senha para acessar o painel.</p>
         )}
 
         <label className="login-label">
@@ -76,6 +90,7 @@ export default function Login() {
             className="login-input"
             value={txName}
             onChange={(e) => setTxName(e.target.value)}
+            autoComplete="username"
             autoFocus
             required
           />
@@ -88,11 +103,12 @@ export default function Login() {
             type="password"
             value={senha}
             onChange={(e) => setSenha(e.target.value)}
+            autoComplete={precisaConfiguracao ? "new-password" : "current-password"}
             required
           />
         </label>
 
-        {erro && <div className="login-erro">{erro}</div>}
+        {erro && <div className="login-erro" role="alert">{erro}</div>}
 
         <button className="login-btn" type="submit" disabled={enviando}>
           {enviando ? "Aguarde..." : precisaConfiguracao ? "Criar conta de gestor" : "Entrar"}

@@ -4,30 +4,30 @@ import { apiFetch, wsUrl } from "../services/api";
 import "./overview.css";
 
 const STATUS_CONFIG = {
-  produzindo:               { color: "#16a34a", bg: "#dcfce7", label: "Produzindo" },
-  parada:                   { color: "#dc2626", bg: "#fee2e2", label: "Parada" },
-  "aguardando manutentor":  { color: "#d97706", bg: "#fef3c7", label: "Ag. Manutentor" },
-  "máquina em manutenção":  { color: "#7c3aed", bg: "#ede9fe", label: "Em Manutenção" },
-  limpeza:                  { color: "#2563eb", bg: "#dbeafe", label: "Limpeza" },
-  "passar padrão":          { color: "#0891b2", bg: "#cffafe", label: "Passar Padrão" },
-  "alteração de parâmetros":{ color: "#9333ea", bg: "#f3e8ff", label: "Alt. Parâmetros" },
+  produzindo:               { color: "#0B7A62", bg: "#DDF6EF", bar: "#14B892", label: "Produzindo" },
+  parada:                   { color: "#A11B27", bg: "#FDE8EA", bar: "#D92D3A", label: "Parada" },
+  "aguardando manutentor":  { color: "#8A5A00", bg: "#FFF6D6", bar: "#F5B700", label: "Ag. Manutentor" },
+  "máquina em manutenção":  { color: "#5B3FC7", bg: "#ECE8FB", bar: "#7C5CFA", label: "Em Manutenção" },
+  limpeza:                  { color: "#1E40D8", bg: "#E4EAFB", bar: "#1E40D8", label: "Limpeza" },
+  "passar padrão":          { color: "#0B6E8A", bg: "#D9F1F8", bar: "#29ABF2", label: "Passar Padrão" },
+  "alteração de parâmetros":{ color: "#6D28C9", bg: "#F1E8FD", bar: "#9B5CF0", label: "Alt. Parâmetros" },
 };
 
 function getStatus(raw) {
-  if (!raw) return { color: "#9ca3af", bg: "#f3f4f6", label: "-" };
+  if (!raw) return { color: "#6B7A92", bg: "#EEF1F5", bar: "#B9C6D8", label: "-" };
   const key = String(raw).toLowerCase();
   for (const [k, v] of Object.entries(STATUS_CONFIG)) {
     if (key.includes(k)) return v;
   }
-  return { color: "#9ca3af", bg: "#f3f4f6", label: raw };
+  return { color: "#6B7A92", bg: "#EEF1F5", bar: "#B9C6D8", label: raw };
 }
 
 function oeeColor(val) {
   const n = Number(val);
-  if (isNaN(n)) return "#6b7280";
-  if (n >= 75) return "#16a34a";
-  if (n >= 50) return "#d97706";
-  return "#dc2626";
+  if (isNaN(n)) return "#5A6B84";
+  if (n >= 75) return "#0B9C7A";
+  if (n >= 50) return "#C48A00";
+  return "#D92D3A";
 }
 
 const ProgressBar = memo(function ProgressBar({ value, color }) {
@@ -54,7 +54,7 @@ const MachineCard = memo(function MachineCard({ machine }) {
   const oc = oeeColor(machine.oee);
   return (
     <div className="ov-machine-card">
-      <div className="ov-machine-status-bar" style={{ background: st.color }} />
+      <div className="ov-machine-status-bar" style={{ background: st.bar }} />
       <div className="ov-machine-body">
         <div className="ov-machine-header">
           <span className="ov-machine-name">{machine.nome}</span>
@@ -74,9 +74,9 @@ const MachineCard = memo(function MachineCard({ machine }) {
         <div className="ov-prod-row">
           <span className="ov-prod-label">Prod.</span>
           <span className="ov-prod-value">
-            <strong style={{ color: "#16a34a" }}>{machine.produzido}</strong>
+            <strong style={{ color: "#0B9C7A" }}>{machine.produzido}</strong>
             <span className="ov-prod-sep"> / </span>
-            <strong style={{ color: "#dc2626" }}>{machine.reprovado ?? 0}</strong>
+            <strong style={{ color: "#D92D3A" }}>{machine.reprovado ?? 0}</strong>
             <span className="ov-prod-meta"> / {machine.meta}</span>
           </span>
         </div>
@@ -157,7 +157,7 @@ export default function Overview() {
       const ws = new WebSocket(wsUrl("/api/overview/ws"));
       wsRef.current = ws;
       ws.onopen  = () => { retryRef.current = 0; };
-      ws.onmessage = (ev) => { try { setData(JSON.parse(ev.data)); } catch {} };
+      ws.onmessage = (ev) => { try { setData(JSON.parse(ev.data)); } catch { /* quadro malformado: ignora e espera o próximo */ } };
       ws.onclose = () => {
         if (!aliveRef.current) return;
         retryRef.current += 1;
@@ -197,10 +197,6 @@ export default function Overview() {
               <strong>{topbar.maquinas_ativas}/{topbar.maquinas_total}</strong>
             </span>
           </div>
-        </div>
-        <div className="ov-topbar-right">
-          <div className="ov-topbar-pill">{topbar.data_hora}</div>
-          <div className="ov-topbar-avatar">{topbar.user_initials}</div>
         </div>
       </header>
 

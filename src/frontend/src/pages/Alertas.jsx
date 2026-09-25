@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { apiFetch, wsUrl } from "../services/api";
+import Glifo from "../components/Glifo";
 import "./Alertas.css";
 
 const TIPO_LABELS = {
@@ -56,7 +57,7 @@ function TipoIcon({ tipo }) {
     refugo_alto:           "⚠",
     op_atrasada:           "🕐",
   };
-  return <span className="alerta-tipo-icon">{icons[tipo] ?? "🔔"}</span>;
+  return <span className="alerta-tipo-icon"><Glifo e={icons[tipo] ?? "🔔"} /></span>;
 }
 
 // ── Card de um alerta ──────────────────────────────────────────────────────────
@@ -82,9 +83,9 @@ function AlertaCard({ alerta, onReconhecer, onResolver }) {
               <span>{alerta.titulo}</span>
             </div>
             <div className="alerta-card-meta">
-              {alerta.nome_linha   && <span className="alerta-tag">📍 {alerta.nome_linha}</span>}
-              {alerta.nome_maquina && <span className="alerta-tag">⚙ {alerta.nome_maquina}</span>}
-              {alerta.numero_op    && <span className="alerta-tag">📋 OP {alerta.numero_op}</span>}
+              {alerta.nome_linha   && <span className="alerta-tag"><Glifo e="📍" /> {alerta.nome_linha}</span>}
+              {alerta.nome_maquina && <span className="alerta-tag"><Glifo e="⚙" /> {alerta.nome_maquina}</span>}
+              {alerta.numero_op    && <span className="alerta-tag"><Glifo e="📋" /> OP {alerta.numero_op}</span>}
               {alerta.nu_valor !== null && alerta.nu_valor !== undefined && (
                 <span className="alerta-tag">
                   {alerta.nu_valor.toFixed(1)}{TIPO_UNIDADE[alerta.tipo] ?? ""}
@@ -433,7 +434,7 @@ export default function Alertas() {
         <div className="alerta-topbar-right">
           <div className={`ws-dot ws-${wsStatus}`} title={wsStatus === "ok" ? "Conectado" : "Reconectando…"} />
           <button className="btn-config-alertas" onClick={() => setShowModal(true)}>
-            ⚙ Configurar Regras
+            <Glifo e="⚙" /> Configurar Regras
           </button>
         </div>
       </div>
@@ -511,7 +512,7 @@ export default function Alertas() {
         {alertasFiltrados.length === 0 ? (
           <div className="alerta-vazio">
             {filtroStatus === "ativos"
-              ? "✅ Nenhum alerta ativo no momento."
+              ? "Nenhum alerta ativo no momento."
               : "Nenhum alerta encontrado para os filtros selecionados."}
           </div>
         ) : (

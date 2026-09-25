@@ -8,6 +8,7 @@ import {
 import ExcelJS from "exceljs";
 
 import { apiFetch } from "../services/api";
+import Glifo from "../components/Glifo";
 import "./historico.css";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -65,7 +66,7 @@ function Spinner({ size = 18 }) {
 function EmptyState({ icon = "📊", text }) {
   return (
     <div className="hi-empty">
-      <div className="hi-empty-icon">{icon}</div>
+      <div className="hi-empty-icon"><Glifo e={icon} /></div>
       <div className="hi-empty-text">{text}</div>
     </div>
   );
@@ -74,7 +75,7 @@ function EmptyState({ icon = "📊", text }) {
 function KPICard({ label, value, unit = "", sub, color, icon }) {
   return (
     <div className="hi-kpi-card">
-      {icon && <div className="hi-kpi-icon">{icon}</div>}
+      {icon && <div className="hi-kpi-icon"><Glifo e={icon} /></div>}
       <div className="hi-kpi-label">{label}</div>
       <div className="hi-kpi-value" style={{ color: color || "var(--text)" }}>
         {value}{unit && <span className="hi-kpi-unit"> {unit}</span>}
@@ -402,7 +403,7 @@ function OrderFunnel({ funil }) {
               }} />
             </div>
             <div className="hi-funnel-info">
-              <span className="hi-funnel-icon">{s.icon}</span>
+              <span className="hi-funnel-icon"><Glifo e={s.icon} /></span>
               <span className="hi-funnel-label">{s.label}</span>
               <span className="hi-funnel-qty" style={{ color: s.color }}>
                 <strong>{d.qty || 0}</strong> OPs
@@ -837,7 +838,7 @@ function MaquinaTab({ linhas, inicio, fim }) {
             </div>
             {data.operador && data.operador !== "-" && (
               <div className="hi-maq-operador">
-                <span className="hi-maq-op-icon">👷</span>
+                <span className="hi-maq-op-icon"><Glifo e="👷" /></span>
                 <span>{data.operador}</span>
               </div>
             )}
@@ -1041,7 +1042,7 @@ function TurnoTab({ selectedTurno, selectedLinhaId }) {
           {/* Export buttons do turno */}
           <div className="hi-turno-export-row">
             <button className="hi-buscar-btn hi-export-btn hi-export-btn--pdf" onClick={gerarPDF}>
-              📄 PDF do Turno
+              <Glifo e="📄" /> PDF do Turno
             </button>
             <TurnoExcelBtn data={data} turno={selectedTurno} />
           </div>
@@ -1065,7 +1066,7 @@ function TurnoExcelBtn({ data, turno }) {
   return (
     <>
       <button className="hi-buscar-btn hi-export-btn hi-export-btn--excel" onClick={go} disabled={exp}>
-        {exp ? <><Spinner size={14} /> Excel...</> : "📊 Excel do Turno"}
+        {exp ? <><Spinner size={14} /> Excel...</> : <><Glifo e="📊" /> Excel do Turno</>}
       </button>
       {err && <span style={{color:'#dc2626',fontSize:'0.75rem',marginLeft:6}}>Erro: {err}</span>}
     </>
@@ -1907,7 +1908,7 @@ function QuickExcelBtn({ fabricaData, funil, inicio, fim }) {
     <>
       <button className="hi-buscar-btn hi-export-btn hi-export-btn--excel"
         onClick={go} disabled={exp} title="Exportar planilha Excel (4 abas formatadas)">
-        {exp ? <><Spinner size={14} /> Excel...</> : "📊 Excel"}
+        {exp ? <><Spinner size={14} /> Excel...</> : <><Glifo e="📊" /> Excel</>}
       </button>
       {err && <span style={{color:'#dc2626',fontSize:'0.75rem',marginLeft:6}}>Erro: {err}</span>}
     </>
@@ -1941,7 +1942,7 @@ function RelatorioTab({ fabricaData, funil, inicio, fim, onBuscar, loading }) {
     return (
       <div className="hi-tab-content">
         <div className="hi-relatorio-empty">
-          <div className="hi-relatorio-empty-icon">📋</div>
+          <div className="hi-relatorio-empty-icon"><Glifo e="📋" /></div>
           <div className="hi-relatorio-empty-title">Nenhum dado carregado</div>
           <div className="hi-relatorio-empty-sub">
             Volte ao painel e clique em "Buscar Dados" para carregar o período desejado antes de gerar relatórios.
@@ -1969,7 +1970,7 @@ function RelatorioTab({ fabricaData, funil, inicio, fim, onBuscar, loading }) {
         <div className="hi-relatorio-export-btns">
           <button className="hi-export-card hi-export-card--pdf"
             onClick={() => exportarPDF(fabricaData, funil, inicio, fim, undefined, hasOp)}>
-            <div className="hi-export-card-icon">📄</div>
+            <div className="hi-export-card-icon"><Glifo e="📄" /></div>
             <div className="hi-export-card-body">
               <div className="hi-export-card-title">Relatório PDF</div>
               <div className="hi-export-card-sub">2 páginas · A4 Paisagem · OEE gauges · Tabelas profissionais</div>
@@ -1977,7 +1978,7 @@ function RelatorioTab({ fabricaData, funil, inicio, fim, onBuscar, loading }) {
           </button>
           <button className="hi-export-card hi-export-card--excel"
             onClick={handleExcel} disabled={exporting}>
-            <div className="hi-export-card-icon">{exporting ? "⏳" : "📊"}</div>
+            <div className="hi-export-card-icon"><Glifo e={exporting ? "⏳" : "📊"} /></div>
             <div className="hi-export-card-body">
               <div className="hi-export-card-title">{exporting ? "Gerando planilha..." : "Planilha Excel"}</div>
               <div className="hi-export-card-sub">{hasOp && funil ? "4" : "3"} abas · Células formatadas · Download direto</div>
@@ -1995,7 +1996,7 @@ function RelatorioTab({ fabricaData, funil, inicio, fim, onBuscar, loading }) {
         <div className="hi-relatorio-docs">
           <div className="hi-relatorio-doc hi-relatorio-doc--pdf">
             <div className="hi-relatorio-doc-hdr">
-              <span className="hi-relatorio-doc-icon">📄</span>
+              <span className="hi-relatorio-doc-icon"><Glifo e="📄" /></span>
               <span className="hi-relatorio-doc-title">PDF — 2 Páginas A4 Paisagem</span>
             </div>
             <ul className="hi-relatorio-doc-list">
@@ -2005,7 +2006,7 @@ function RelatorioTab({ fabricaData, funil, inicio, fim, onBuscar, loading }) {
           </div>
           <div className="hi-relatorio-doc hi-relatorio-doc--excel">
             <div className="hi-relatorio-doc-hdr">
-              <span className="hi-relatorio-doc-icon">📊</span>
+              <span className="hi-relatorio-doc-icon"><Glifo e="📊" /></span>
               <span className="hi-relatorio-doc-title">Excel — {funil ? "4" : "3"} Abas Formatadas</span>
             </div>
             <ul className="hi-relatorio-doc-list">
@@ -2231,12 +2232,12 @@ function ManutencaoTab({ selLinhaId, inicio, fim }) {
 // ─── Tabs ────────────────────────────────────────────────────────────────────
 
 const TABS = [
-  { key: "turno",      label: "🔄 Detalhes do Turno", sub: "Principal"  },
-  { key: "fabrica",    label: "🏭 Visão Geral",        sub: "Fábrica"    },
-  { key: "linha",      label: "📈 Por Linha",          sub: "Análise"    },
-  { key: "maquina",    label: "⚙️ Por Máquina",       sub: "Drill-down" },
-  { key: "manutencao", label: "🔧 Manutenção",         sub: "OS"         },
-  { key: "relatorio",  label: "📋 Relatórios",         sub: "Exportar"   },
+  { key: "turno", icon: "🔄", label: "Detalhes do Turno", sub: "Principal"  },
+  { key: "fabrica", icon: "🏭", label: "Visão Geral", sub: "Fábrica"    },
+  { key: "linha", icon: "📈", label: "Por Linha", sub: "Análise"    },
+  { key: "maquina", icon: "⚙️", label: "Por Máquina", sub: "Drill-down" },
+  { key: "manutencao", icon: "🔧", label: "Manutenção", sub: "OS"         },
+  { key: "relatorio", icon: "📋", label: "Relatórios", sub: "Exportar"   },
 ];
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
@@ -2339,7 +2340,7 @@ export default function Historico() {
             <div className="hi-quick-export">
               <button className="hi-buscar-btn hi-export-btn hi-export-btn--pdf"
                 onClick={() => exportarPDF(fabricaData, funil, inicio, fim, selectedTurno, hasOp)}
-                title="Gerar PDF profissional">📄 PDF</button>
+                title="Gerar PDF profissional"><Glifo e="📄" /> PDF</button>
               <QuickExcelBtn fabricaData={fabricaData} funil={funil} inicio={inicio} fim={fim} turno={selectedTurno} />
             </div>
           )}
@@ -2413,7 +2414,7 @@ export default function Historico() {
           <button key={t.key}
             className={`hi-tab${activeTab === t.key ? " hi-tab--active" : ""}`}
             onClick={() => setActiveTab(t.key)}>
-            <span className="hi-tab-label">{t.label}</span>
+            <span className="hi-tab-label"><Glifo e={t.icon} /> {t.label}</span>
             <span className="hi-tab-sub">{t.sub}</span>
           </button>
         ))}

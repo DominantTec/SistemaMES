@@ -383,7 +383,7 @@ function OSLinhaSection({ lineId }) {
   return (
     <div className="ld-ops-section">
       <div className="ld-section-header">
-        <h2 className="ld-section-title">🔧 Manutenção / OS</h2>
+        <h2 className="ld-section-title">Manutenção / OS</h2>
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           {avgMttr !== null && (
             <span style={{ fontSize: 13, color: "var(--muted,#6b7280)" }}>MTTR: <strong>{fmtMin(avgMttr)}</strong></span>
