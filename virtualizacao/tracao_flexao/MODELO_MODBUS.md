@@ -1,5 +1,7 @@
 # Twin 3D — Tração e Flexão (protótipo)
 
+> **Nota:** o twin 3D em HTML + `bridge.py` (pasta `twin3d/`) foi removido do repositório. Este documento continua valendo para o **mapa Modbus e o modelo da máquina**, que o mock de CLP e o Coletor ainda usam. O twin atual é o módulo React em `src/frontend/src/twin/`. O código antigo está na tag `legado-pre-limpeza`.
+
 Protótipo isolado (Opção A) para **visualizar e controlar** a máquina por um desenho 3D,
 lendo/escrevendo no CLP via Modbus. Geometria **representativa** — a modelagem
 fiel (Unity/metaverso) vem depois e reaproveita o mesmo contrato de API abaixo.

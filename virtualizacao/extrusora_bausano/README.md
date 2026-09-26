@@ -15,10 +15,7 @@ cabeça/matriz (sem laminação/esteira/guilhotina/pick&place).
 extrusora_bausano/
 ├── clp/
 │   └── mock_clp_bausano.py     # servidor Modbus TCP :5033 — simula a máquina inteira
-├── twin3d/
-│   ├── bridge.py                # ponte Modbus<->HTTP :8013
-│   ├── twin3d.html              # cena three.js + painel estilo IHM
-│   └── README.md                # contrato da API e do modelo 3D
+├── MODELO_MODBUS.md             # modelo da máquina e contrato de comandos
 ├── cadastro_mes.sql             # registra a máquina + tipo + registradores no MES
 ├── mapa_registradores.md        # mapa completo Modbus <-> tb_registrador
 └── README.md                    # este arquivo
@@ -27,8 +24,6 @@ extrusora_bausano/
 ## Rodar (apresentação)
 ```powershell
 python clp/mock_clp_bausano.py       # janela 1 — a máquina (2/4 motores via BAUSANO_MOTORES)
-python twin3d/bridge.py              # janela 2 — a ponte do 3D
-# abra http://127.0.0.1:8013
 ```
 `▶ Partida` aquece as 18 zonas (~1 min de relógio) e entra em produção sozinha quando todas
 estiverem no setpoint. `⚠ Forçar aviso` e `⛔ Forçar parada` disparam os 2 alarmes físicos
@@ -58,12 +53,8 @@ as bordas de subida/descida (mesma técnica que outras telas do projeto já usam
 | Serviço | Porta |
 |---|---|
 | API do MES | 8000 |
-| Twin Forno Mufla | 8010 |
-| Twin Tração e Flexão | 8011 |
-| Twin Extrusora ACM | 8012 |
-| **Twin Extrusora Bausano** | **8013** |
 | Mock Modbus Extrusora ACM | 5032 |
 | **Mock Modbus Extrusora Bausano** | **5033** |
 
-Detalhes do twin e do mapa Modbus em [`twin3d/README.md`](twin3d/README.md) e
+Detalhes do twin e do mapa Modbus em [`MODELO_MODBUS.md`](MODELO_MODBUS.md) e
 [`mapa_registradores.md`](mapa_registradores.md).

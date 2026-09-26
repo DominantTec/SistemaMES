@@ -1,5 +1,7 @@
 # Twin 3D — Extrusora Bausano
 
+> **Nota:** o twin 3D em HTML + `bridge.py` (pasta `twin3d/`) foi removido do repositório. Este documento continua valendo para o **mapa Modbus e o modelo da máquina**, que o mock de CLP e o Coletor ainda usam. O twin atual é o módulo React em `src/frontend/src/twin/`. O código antigo está na tag `legado-pre-limpeza`.
+
 > **Legado.** O twin da Bausano agora vive dentro do PCP (`/twin/<id>`, código em
 > `src/frontend/src/twin/`): peças interativas, simulação what-if e previsões. Esta versão
 > standalone continua funcionando (bridge + HTML), mas não recebe novidades.

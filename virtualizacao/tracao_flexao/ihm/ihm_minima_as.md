@@ -40,7 +40,7 @@ Duas rotas possíveis; comece pela **Rota B**.
 
 ## Mapa dos objetos (mapa AS de hoje)
 
-Fonte da verdade: `twin3d/bridge_as.py`. `D(n) → holding register n`. Escala = divisor.
+Fonte da verdade: `bridge_as.py` (removido; ver tag `legado-pre-limpeza`). `D(n) → holding register n`. Escala = divisor.
 
 ### Displays (leitura)
 | Objeto DOPSoft | Rota A (device) | Rota B (4x 1-based) | Escala p/ exibir | Formato |

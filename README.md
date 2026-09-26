@@ -15,9 +15,8 @@ agentes de IA. Todo o sistema roda sobre **PostgreSQL + TimescaleDB**.
 | `src/frontend/` | Interface web, painéis de TV e o **Twin 3D** (`src/twin/`) | React, Vite, three.js / R3F |
 | `src/monitoramento/` | Adaptador do MES: sincroniza cadastro com o Coletor e grava telemetria | Python |
 | `coletor/` | Serviço **independente** de coleta Modbus (REST + WebSocket, MQTT e histórico opcionais) | Python — veja [`coletor/README.md`](coletor/README.md) |
-| `virtualizacao/` | Mocks de CLP e gêmeos digitais das máquinas (prensa, extrusoras, tração e flexão, forno) | Modbus TCP |
+| `virtualizacao/` | Mocks de CLP (Modbus TCP) e mapas de registradores das máquinas: prensa, extrusoras, tração e flexão, forno | Python |
 | `docs/` | Design, plano, mapa do legado e status do PCP 2.0 | — |
-| `demo/` | Scripts e roteiro de apresentação | PowerShell |
 
 ## Início rápido
 
@@ -149,9 +148,9 @@ a IA. O nível de autonomia de cada agente é configurado na tela *IA → Agente
 - [`docs/PCP2_PLANO.md`](docs/PCP2_PLANO.md) e [`docs/PCP2_DESIGN.md`](docs/PCP2_DESIGN.md) — plano e desenho
 - [`docs/PCP2_MAPA_CORE.md`](docs/PCP2_MAPA_CORE.md) — mapa do código legado
 - [`coletor/README.md`](coletor/README.md) — o Coletor de dados
-- [`virtualizacao/README.md`](virtualizacao/README.md) — mocks de CLP e gêmeos digitais
+- [`virtualizacao/README.md`](virtualizacao/README.md) — mocks de CLP e mapas de registradores
 - [`ROADMAP.md`](ROADMAP.md) — direção do produto
-- [`docs/README_LEGADO.md`](docs/README_LEGADO.md) — instalação da stack antiga com SQL Server, mantida por referência
+- Tag `legado-pre-limpeza` — último estado com SQL Server, instância Dominant, twins 3D em HTML e scripts de paridade/migração
 
 ## Limitações conhecidas
 

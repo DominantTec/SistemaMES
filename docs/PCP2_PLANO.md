@@ -48,7 +48,7 @@ fábrica (fábrica → linha → máquina → twin) e um agente que conhece a pr
 |---|---|---|
 | Coletor `coletor/` | API `/v1/...`, WS, MQTT, tags | Adaptador `src/monitoramento` grava em `tb_log_registrador` (hoje via `pyodbc`+`psycopg`): passa a gravar no Postgres unificado, mesmo schema/colunas |
 | Twin `src/frontend/src/twin/` + `api/routers/twin.py` | Rotas `/api/twin/*` e WS `/api/twin/ws/{id}` | `api/services/twin/telemetria.py` importa **`db.run_query`, `db.run_query_telemetria` e `queries._core.get_bausano_snapshot`** → manter esses 3 símbolos como *shims* até o twin ganhar sua própria camada de dados (Fase 1) |
-| Dominant/Demo | `demo/`, `docker-compose.dominant.yml` | Migração de banco só depois de a instância de dev provar; Dominant por último e com backup |
+| Dominant/Demo (removidos em 2026-09-26; tag `legado-pre-limpeza`) | `demo/`, `docker-compose.dominant.yml` | Migração de banco só depois de a instância de dev provar; Dominant por último e com backup |
 
 ---
 

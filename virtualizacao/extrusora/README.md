@@ -13,10 +13,7 @@ encoder → pick&place empilhando).
 extrusora/
 ├── clp/
 │   └── mock_clp_extrusora.py   # servidor Modbus TCP :5032 — simula a linha inteira
-├── twin3d/
-│   ├── bridge.py               # ponte Modbus<->HTTP :8012
-│   ├── twin3d.html             # cena three.js + painel estilo IHM
-│   └── README.md               # detalhes do twin, modelo e contrato da API
+├── MODELO_MODBUS.md            # modelo da máquina e mapa Modbus
 ├── cadastro_mes.sql            # registra a máquina + registradores no MES
 └── README.md                   # este arquivo
 ```
@@ -24,8 +21,6 @@ extrusora/
 ## Rodar (apresentação)
 ```powershell
 python clp/mock_clp_extrusora.py     # janela 1 — a máquina
-python twin3d/bridge.py              # janela 2 — a ponte do 3D
-# abra http://127.0.0.1:8012
 ```
 A linha começa parada. **▶ Partida** roda em modo livre (sem meta); para produzir contra
 uma meta, use o fluxo pelo PCP descrito abaixo.
@@ -61,8 +56,8 @@ tempo funcionarem no painel padrão sem nenhum código específico de extrusora.
 cálculo de OEE do MES já entende.
 
 ### Roteiro da demonstração
-1. Suba o mock, a ponte e o stack do PCP.
-2. Abra o twin (`:8012`) e o PCP (`/maquina/1009`) lado a lado.
+1. Suba o mock e o stack do PCP.
+2. Abra o PCP (`/maquina/1009`) e acompanhe a máquina em tempo real.
 3. No PCP → **Configurações**: defina a meta da Extrusora (em metros) e crie um turno
    para a linha *Extrusão*.
 4. **Inicie o turno**. Em segundos o twin mostra o banner com o nome do turno e a meta,
@@ -77,9 +72,6 @@ real devolve 0 no registrador, e o valor bom é sempre o último que o usuário 
 | Serviço | Porta |
 |---|---|
 | API do MES | 8000 |
-| Twin Forno Mufla | 8010 |
-| Twin Tração e Flexão | 8011 |
-| **Twin Extrusora** | **8012** |
 | Mock Modbus Extrusora | 5032 |
 
-Detalhes de máquina, modelo e mapa Modbus em [`twin3d/README.md`](twin3d/README.md).
+Detalhes de máquina, modelo e mapa Modbus em [`MODELO_MODBUS.md`](MODELO_MODBUS.md).

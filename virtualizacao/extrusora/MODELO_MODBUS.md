@@ -1,5 +1,7 @@
 # Twin 3D — Extrusora ACM (painel composto de alumínio)
 
+> **Nota:** o twin 3D em HTML + `bridge.py` (pasta `twin3d/`) foi removido do repositório. Este documento continua valendo para o **mapa Modbus e o modelo da máquina**, que o mock de CLP e o Coletor ainda usam. O twin atual é o módulo React em `src/frontend/src/twin/`. O código antigo está na tag `legado-pre-limpeza`.
+
 Mesmo molde do twin do Forno Mufla e da Tração e Flexão: `twin3d.html` (three.js) + bridge
 Python que serve a página e expõe telemetria/comandos por HTTP. **Não há CLP acessível** nesta
 máquina — só temos a foto da IHM (tela *Operação*, Delta) e a descrição do processo. A simulação
