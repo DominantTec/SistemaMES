@@ -35,7 +35,7 @@ function Painel({ tipo, ativo, eventos, onHistorico }) {
         <div className="eb-vazio">Nenhum disparo nas últimas 24 h.</div>
       ) : (
         <div className="hmi-alarme-lista">
-          {lista.slice(0, 6).map((e) => (
+          {lista.slice(0, 3).map((e) => (
             <div key={`${e.tipo}-${e.inicio}`} className="hmi-alarme-item">
               <span>{fmtDT(e.inicio)}</span>
               <span className={e.fim ? "" : "hmi-em-curso"}>{e.fim ? fmtDur(e.duracao_s) : "em andamento"}</span>

@@ -260,10 +260,7 @@ function AbaTempoReal({ data, machineId, onHistorico }) {
     <div className="eb-tab-body">
       <section className="hmi-panel" aria-label="Painel de operação da extrusora">
         <header className="hmi-bar">
-          <div className="hmi-bar-nome">
-            <span className="hmi-bar-eyebrow">Extrusora</span>
-            <span className="hmi-bar-titulo">{data.nome}</span>
-          </div>
+          <span className="hmi-bar-titulo">Painel de operação</span>
           <span className="hmi-estado" style={{ "--cor": est.color }} role="status">
             <span className={`hmi-estado-ponto${est.pulse ? " pulse" : ""}`} />
             {est.label}
@@ -292,16 +289,16 @@ function AbaTempoReal({ data, machineId, onHistorico }) {
         </div>
 
         <Cilindro zonas={b?.zonas} config={zonasConfig} selecionada={zonaSelecionada} onSelect={setZonaSelecionada}
-          ligada={ligada} pressao={atual?.pressao_bar} />
+          ligada={ligada} />
       </section>
 
-      <Motores motores={b?.motores} rpms={atual?.rpms} limites={lim}
-        dosador={atual ? { rpm: atual.rpm_dosador, corrente: atual.corrente_dosador } : null} />
+      <Alarmes atual={atual} alarmes={b?.alarmes_recentes} onHistorico={onHistorico} />
 
       <Tendencia machineId={machineId} limites={lim} numMotores={nMotores}
         tonelada={atual ? { min: atual.tonelada_min, max: atual.tonelada_max, atual: atual.tonelada_atual } : null} />
 
-      <Alarmes atual={atual} alarmes={b?.alarmes_recentes} onHistorico={onHistorico} />
+      <Motores motores={b?.motores} rpms={atual?.rpms} limites={lim}
+        dosador={atual ? { rpm: atual.rpm_dosador, corrente: atual.corrente_dosador } : null} />
 
       <div className="eb-zona-detalhe">
         <div className="md-card">
