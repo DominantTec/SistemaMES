@@ -13,7 +13,7 @@ import requests
 
 API = os.getenv("SIM_API", "http://localhost:8031")
 PG_HOST = os.getenv("SIM_PG_HOST", "localhost")
-PG_PORT = int(os.getenv("SIM_PG_PORT", "55710"))
+PG_PORT = int(os.getenv("SIM_PG_PORT", "15710"))
 PG_NAME = os.getenv("SIM_PG_NAME", "pcp_sim")
 USUARIO = os.getenv("SIM_USER", "sim_gestor")
 SENHA = os.getenv("SIM_PASS", "Sim!Gestor2026")

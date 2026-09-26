@@ -67,7 +67,7 @@ A primeira build demora alguns minutos.
 | Frontend | http://localhost:3010 |
 | API | http://localhost:8021 (documentação interativa em `/docs`) |
 | Coletor | http://localhost:8110/docs |
-| PostgreSQL | `localhost:55710` |
+| PostgreSQL | `localhost:15710` |
 
 ### 4. Primeiro acesso
 

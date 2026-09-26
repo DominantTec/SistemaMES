@@ -4,12 +4,14 @@
 #   docker compose -p pcp-v2 -f docker-compose.v2.yml --env-file .env.v2 up -d --build
 #
 # Projeto/volumes/portas próprios: não interfere no dev antigo (docker-compose.yml) nem na Dominant.
-# API em :8021, front em :3010, coletor em :8110, Postgres em :55710 (evite 55385-55484: reservado no Windows).
+# API em :8021, front em :3010, coletor em :8110, Postgres em :15710.
+# Portas acima de 49152 podem estar reservadas pelo Windows (varia por máquina; erro "bind: ... forbidden by its
+# access permissions"): por isso o padrão fica abaixo disso. Se alguma porta der esse erro, mude-a no .env.v2.
 services:
   pg:
     image: timescale/timescaledb:latest-pg16
     container_name: pcp-v2-pg
-    ports: ["${PG_HOST_PORT:-55710}:5432"]
+    ports: ["${PG_HOST_PORT:-15710}:5432"]
     environment:
       POSTGRES_USER: ${PG_USER}
       POSTGRES_PASSWORD: ${PG_PASSWORD}
