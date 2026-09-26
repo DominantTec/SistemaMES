@@ -16,7 +16,7 @@ extrusora_bausano/
 ├── clp/
 │   └── mock_clp_bausano.py     # servidor Modbus TCP :5033 — simula a máquina inteira
 ├── MODELO_MODBUS.md             # modelo da máquina e contrato de comandos
-├── cadastro_pg.sql              # registra a máquina + tipo + 61 registradores no MES (PostgreSQL)
+├── cadastro_pg.sql              # registra a máquina + tipo + 63 registradores no MES (PostgreSQL)
 ├── mapa_registradores.md        # mapa completo Modbus <-> tb_registrador
 └── README.md                    # este arquivo
 ```
@@ -34,7 +34,7 @@ tonelada` zera o pico/vale de tonelada (novo lote).
 ## Cadastro no MES + coletor real
 ```
 1. Rode cadastro_pg.sql no banco (cria linha "Extrusão Bausano", máquina "Extrusora
-   Bausano" apontando pro mock, tipo no catálogo e os 61 registradores). Idempotente.
+   Bausano" apontando pro mock, tipo no catálogo e os 63 registradores). Idempotente.
 2. O adaptador (src/monitoramento) copia a máquina para o Coletor em até 60 s.
 3. Abra a máquina no PCP — a tela usa o componente ExtrusoraBausanoView (aba Tempo Real +
    aba Relatório de período, com export Excel).

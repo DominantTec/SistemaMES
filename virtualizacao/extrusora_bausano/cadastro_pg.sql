@@ -2,7 +2,7 @@
 -- Cadastro da Extrusora Bausano (virtual) no MES — PostgreSQL
 -- ----------------------------------------------------------------------------
 -- Substitui o cadastro_mes.sql antigo (T-SQL, SQL Server), que não roda mais.
--- Gerado a partir do banco real (61 registradores); mapa em mapa_registradores.md.
+-- Gerado a partir do banco real (63 registradores); mapa em mapa_registradores.md.
 --
 -- Idempotente: pode rodar quantas vezes quiser; só insere o que falta.
 -- tx_ip_address = 'host.docker.internal': o adaptador roda em container e o mock
@@ -55,6 +55,8 @@ CROSS JOIN (VALUES
     (25, 'rpm_motor2', 1, 10.0000),
     (26, 'rpm_motor3', 1, 10.0000),
     (27, 'rpm_motor4', 1, 10.0000),
+    (28, 'rpm_dosador', 1, 10.0000),
+    (29, 'corrente_dosador', 1, 10.0000),
     (30, 'zona1_pv_c', 1, 10.0000),
     (31, 'zona2_pv_c', 1, 10.0000),
     (32, 'zona3_pv_c', 1, 10.0000),

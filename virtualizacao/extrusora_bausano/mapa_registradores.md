@@ -23,6 +23,8 @@ grandezas decimais usam escala (o MES devolve a unidade dividindo por `nu_diviso
 | 18       | `potencia_kw`     | R       | ×10 → kW              | Potência elétrica estimada (motores + resistências) |
 | 20..23   | `corrente_motor1..4` | R    | ×10 → A               | Corrente no inversor de cada motor; só os primeiros `num_motores` têm valor real (os demais ficam 0) |
 | 24..27   | `rpm_motor1..4`   | R       | ×10 → RPM             | Rotação de cada rosca (separa carga de rotação — base da calibração do twin) |
+| 28       | `rpm_dosador`     | R       | ×10 → RPM             | Rotação do dosador (alimentador); acompanha a rotação das roscas |
+| 29       | `corrente_dosador` | R      | ×10 → A               | Corrente do motor do dosador |
 | 30..47   | `zona1..18_pv_c`  | R       | ×10 → °C              | Temperatura atual de cada zona (alimentação → cabeça) |
 | 50..67   | `zona1..18_sp_c`  | R       | ×10 → °C              | Setpoint de cada zona |
 | 70       | `tempo_s`         | R       | segundos              | Só corre com a máquina ligada |

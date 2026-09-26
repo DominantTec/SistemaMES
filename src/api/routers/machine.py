@@ -6,7 +6,7 @@ from api.services.auth import autenticar_websocket, usuario_atual
 from api.modules.permissions import exige_permissao
 from api.services.queries import (
     get_machine_timeline, get_machine_detail, get_bausano_periodo,
-    get_bausano_zona_curva, get_bausano_zonas_config, set_bausano_zona_config,
+    get_bausano_zona_curva, get_bausano_zonas_config, get_bausano_serie, set_bausano_zona_config,
 )
 
 router = APIRouter(prefix="/api/machines", tags=["machines"])
@@ -68,6 +68,13 @@ def api_bausano_relatorio(
 def api_bausano_zona_curva(machine_id: int, zona: int, minutos: int = Query(default=15, ge=1, le=180)):
     """Curva recente (PV × tempo) de UMA zona do canhão — gráfico ao clicar na zona."""
     return get_bausano_zona_curva(machine_id, zona, minutos=minutos)
+
+
+@router.get("/{machine_id}/bausano/serie", dependencies=_auth)
+def api_bausano_serie(machine_id: int, minutos: int = Query(default=15, ge=1, le=360),
+                      pontos: int = Query(default=90, ge=10, le=300)):
+    """Séries de processo (pressão, força, tonelada, corrente, rotação, dosador) numa grade de tempo única."""
+    return get_bausano_serie(machine_id, minutos=minutos, pontos=pontos)
 
 
 @router.get("/{machine_id}/bausano/zonas-config", dependencies=_auth)

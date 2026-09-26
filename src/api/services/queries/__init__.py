@@ -27,6 +27,7 @@ from api.services.queries._core import (  # noqa: F401
     get_bausano_periodo,
     get_bausano_zona_curva,
     get_bausano_zonas_config,
+    get_bausano_serie,
     set_bausano_zona_config,
     get_machine_config_data,
     update_machine_config,

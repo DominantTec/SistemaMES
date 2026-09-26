@@ -120,6 +120,16 @@ devices:
     scale: 0.1
     unit: RPM
     deadband: 0.1
+  - name: rpm_dosador
+    address: 28
+    scale: 0.1
+    unit: RPM
+    deadband: 0.1
+  - name: corrente_dosador
+    address: 29
+    scale: 0.1
+    unit: A
+    deadband: 0.1
   - name: zona01_pv
     address: 30
     scale: 0.1

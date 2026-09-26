@@ -111,6 +111,9 @@ Coletor. Ela aparece no PCP como `Extrusora Bausano` (id 1).
 
 `COLETOR_READ_KEY` é a chave só de leitura do seu `.env.v2`.
 
+**Já cadastrou a máquina antes?** A tela nova mostra também a rotação e a corrente do **dosador** (registradores 28 e 29,
+novos). Rode o `cadastro_pg.sql` de novo (é idempotente e só acrescenta o que falta) e reinicie o mock de CLP.
+
 **Ligar a máquina.** O CLP virtual começa parado (o twin mostra tudo frio). No Twin, com um usuário **gestor**,
 abra o menu **Demonstração** (ícone de raio, na barra do topo) e clique em **Dar partida** → *Enviar*. As 18 zonas
 aquecem (~1 min de relógio) e a máquina entra em produção sozinha quando todas chegam ao setpoint. No mesmo menu:

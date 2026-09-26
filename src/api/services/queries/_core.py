@@ -1238,6 +1238,9 @@ def get_bausano_snapshot(machine_id: int, com_alarmes: bool = True) -> Optional[
             atual[chave] = round(val(tag), 1)
     if "ajuste_sp_c" in ult:
         atual["offset_c"] = round(val("ajuste_sp_c") - 50.0, 1)   # registrador com viés de 50 °C
+    for chave in ("rpm_dosador", "corrente_dosador"):             # dosador (alimentador) — só se o CLP publicar
+        if chave in ult:
+            atual[chave] = round(val(chave), 1)
 
     # Alarmes recentes: janela de 24h, mas só das 2 séries booleanas de alarme
     # (não os ~55 registradores) — leve o bastante pra rodar a cada 2s.
@@ -1269,7 +1272,103 @@ def get_bausano_snapshot(machine_id: int, com_alarmes: bool = True) -> Optional[
             alarmes_recentes.sort(key=lambda e: e["inicio"], reverse=True)
 
     return {"atual": atual, "motores": motores, "zonas": zonas,
-            "alarmes_recentes": alarmes_recentes[:20]}
+            "alarmes_recentes": alarmes_recentes[:20], "limites": _bausano_limites()}
+
+
+_BAUSANO_DOSADOR_RPM_NOM = 30.0   # RPM nominal do dosador (mesmo valor do mock; na máquina real virá do cadastro)
+
+
+def _bausano_limites() -> Dict[str, float]:
+    """Limites de referência dos indicadores (fundo de escala e marca de limite dos gauges).
+
+    Vêm do modelo físico da máquina (`fisica_bausano.DEFAULT`); numa instalação real passam a
+    vir da calibração/cadastro. O motor trabalha de 20 a 150 % da rotação nominal (faixa do
+    comando de rotação), então 150 % é o limite de rotação.
+    """
+    from api.services.twin import fisica_bausano as fb
+    p = fb.DEFAULT
+    return {
+        "rpm_nom": p.rpm_nom,
+        "rpm_max": round(p.rpm_nom * 1.5, 1),
+        "corrente_nom": p.i_nom,
+        "pressao_max": p.pressao_max,
+        "pressao_parada": p.pressao_parada,
+        "forca_kn_max": p.forca_max_kn,
+        "tonelada_max": round(p.forca_max_kn / fb.KN_POR_TON, 1),
+        "dosador_rpm_nom": _BAUSANO_DOSADOR_RPM_NOM,
+    }
+
+
+def get_bausano_serie(machine_id: int, minutos: int = 15, pontos: int = 90) -> Dict[str, Any]:
+    """Séries de processo para o gráfico geral da Bausano, alinhadas numa grade de tempo única.
+
+    Sinais: pressão da cabeça, força, tonelada, corrente total e por motor, rotação média das
+    roscas e rotação/corrente do dosador. O coletor só grava linha quando o valor MUDA
+    (dedupe-on-change), então cada sinal é repetido (forward-fill) até a próxima mudança, a
+    partir do último ponto ANTERIOR à janela — assim a linha não nasce vazia.
+    """
+    tags = ["num_motores", "pressao_cabeca_bar", "forca_kn", "tonelada_atual", "rpm_dosador", "corrente_dosador"]
+    tags += [f"corrente_motor{i}" for i in range(1, 5)] + [f"rpm_motor{i}" for i in range(1, 5)]
+
+    df_regs = run_query_telemetria("""
+        SELECT id_registrador, tx_descricao FROM tb_registrador
+        WHERE id_ihm = :id AND tx_descricao = ANY(:tags)
+    """, {"id": machine_id, "tags": tags})
+    if df_regs.empty:
+        return {"t": [], "series": {}, "minutos": minutos, "num_motores": 0}
+    labels = dict(zip(df_regs["id_registrador"].astype(int), df_regs["tx_descricao"]))
+
+    fim = datetime.now()
+    inicio = fim - timedelta(minutes=minutos)
+    df = run_query_telemetria("""
+        (SELECT id_registrador, dt_created_at, nu_valor_bruto FROM tb_log_registrador
+          WHERE id_ihm = :id AND id_registrador = ANY(:ids) AND dt_created_at >= :inicio)
+        UNION ALL
+        (SELECT DISTINCT ON (id_registrador) id_registrador, dt_created_at, nu_valor_bruto FROM tb_log_registrador
+          WHERE id_ihm = :id AND id_registrador = ANY(:ids) AND dt_created_at < :inicio
+          ORDER BY id_registrador, dt_created_at DESC)
+    """, {"id": machine_id, "ids": list(labels.keys()), "inicio": inicio})
+
+    grade = pd.date_range(inicio, fim, periods=max(2, pontos))
+    if df.empty:
+        return {"t": [t.isoformat() for t in grade], "series": {}, "minutos": minutos, "num_motores": 0}
+    df["tag"] = df["id_registrador"].astype(int).map(labels)
+    piv = (df.pivot_table(index="dt_created_at", columns="tag", values="nu_valor_bruto", aggfunc="last")
+             .sort_index().ffill())
+    piv = piv.reindex(piv.index.union(grade)).ffill().loc[grade]
+
+    def col(nome):
+        return piv[nome] if nome in piv.columns else None
+
+    num_motores = 4
+    c = col("num_motores")
+    if c is not None and c.notna().any():
+        num_motores = int(c.dropna().iloc[-1]) or 4
+    num_motores = min(num_motores, 4)
+
+    saidas: Dict[str, Any] = {}
+    for chave, nome, dec in (("pressao", "pressao_cabeca_bar", 1), ("forca_kn", "forca_kn", 1),
+                             ("tonelada", "tonelada_atual", 2), ("rpm_dosador", "rpm_dosador", 1),
+                             ("corrente_dosador", "corrente_dosador", 1)):
+        c = col(nome)
+        if c is not None:
+            saidas[chave] = c.round(dec)
+    cm = [col(f"corrente_motor{i}") for i in range(1, num_motores + 1)]
+    rm = [col(f"rpm_motor{i}") for i in range(1, num_motores + 1)]
+    for i, c in enumerate(cm, start=1):
+        if c is not None:
+            saidas[f"corrente_motor{i}"] = c.round(1)
+    if cm and all(c is not None for c in cm):
+        saidas["corrente_total"] = sum(cm).round(1)
+    if rm and all(c is not None for c in rm):
+        saidas["rpm_extrusora"] = (sum(rm) / len(rm)).round(1)
+
+    return {
+        "t": [t.isoformat() for t in grade],
+        "series": {k: [None if pd.isna(v) else float(v) for v in ser] for k, ser in saidas.items()},
+        "minutos": minutos,
+        "num_motores": num_motores,
+    }
 
 
 # Defaults visuais do painel de config de zona: aviso = SP+12 (mesmo delta que o mock

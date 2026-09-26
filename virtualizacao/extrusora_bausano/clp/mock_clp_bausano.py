@@ -83,6 +83,12 @@ CALOR_VISC = P.calor_visc      # °C acima do SP que o cisalhamento empurra em p
 # ---------- acionamento ----------
 ROSCA_RPM_SP  = P.rpm_nom
 
+# ---------- dosador (alimentador gravimétrico/volumétrico) ----------
+# Acompanha a rotação das roscas: alimenta proporcionalmente à vazão. Sem cadastro no modelo
+# físico do twin — é só uma grandeza a mais publicada para a IHM (D28/D29).
+DOSADOR_RPM_NOM = 30.0        # RPM em regime nominal das roscas
+DOSADOR_I0, DOSADOR_K_I = 1.5, 0.16   # A: corrente de vazio e por RPM
+
 # ---------- limiares dos alarmes reais (organicamente disparados) ----------
 AVISO_ZONA_DELTA  = P.aviso_zona_delta   # °C acima do SP -> aviso
 PARADA_PRESSAO    = P.pressao_parada     # bar -> parada (trava até reset)
@@ -134,6 +140,7 @@ class Sim:
         self.zonas = [T_AMB] * NUM_ZONAS
         self.motor_rpm = [0.0] * NUM_MOTORES
         self.corrente = [0.0] * NUM_MOTORES
+        self.dosador_rpm = 0.0
         self.pressao = 0.0
         self.forca = 0.0
         self.tonelada_atual = 0.0
@@ -261,6 +268,9 @@ def _passo(dt_real, dt):
         base = fb.corrente(sim.motor_rpm[i], P)
         sim.corrente[i] = base * (1.0 + (FALHA_FATOR_MAX - 1.0) * sim.falha[i]) if base > 0 else 0.0
 
+    # ---- dosador: segue a fração de rotação das roscas (com a mesma inércia) ----
+    sim.dosador_rpm = _aproxima(sim.dosador_rpm, DOSADOR_RPM_NOM * fb.frac_rpm(sim.motor_rpm, P), 0.4, dt)
+
     # ---- pressão/força de cabeça: proporcionais à vazão e reduzidas pela temperatura
     # (viscosidade). Ondulação contínua (pulsação real de rosca/matriz) pra não travar num
     # número fixo em regime ----
@@ -328,6 +338,9 @@ def _publicar():
     for i in range(4):
         set_word(20 + i, (sim.corrente[i] * 10) if i < NUM_MOTORES else 0)   # x10 -> A
         set_word(24 + i, (sim.motor_rpm[i] * 10) if i < NUM_MOTORES else 0)  # x10 -> RPM
+
+    set_word(28, sim.dosador_rpm * 10)                                   # x10 -> RPM do dosador
+    set_word(29, (DOSADOR_I0 + DOSADOR_K_I * sim.dosador_rpm) * 10 if sim.dosador_rpm > 0.3 else 0)  # x10 -> A
 
     sps = zonas_sp()
     for i in range(NUM_ZONAS):

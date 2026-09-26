@@ -128,7 +128,7 @@ curl -X POST localhost:8100/v1/devices/prensa-01/tags -H 'X-API-Key: segredo' -H
        {"name":"meta","address":6,"access":"rw"}]'
 ```
 
-Ou versionar tudo num arquivo — ver [`examples/bausano.yaml`](examples/bausano.yaml) (53 tags).
+Ou versionar tudo num arquivo — ver [`examples/bausano.yaml`](examples/bausano.yaml) (55 tags).
 
 ## Histórico (`/v1/history`)
 

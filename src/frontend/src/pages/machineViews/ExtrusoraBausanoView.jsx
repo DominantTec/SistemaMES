@@ -5,6 +5,13 @@ import {
 } from "recharts";
 import ExcelJS from "exceljs";
 import { apiFetch } from "../../services/api";
+import Gauge from "./bausano/Gauge";
+import Cilindro from "./bausano/Cilindro";
+import Tendencia from "./bausano/Tendencia";
+import Motores from "./bausano/Motores";
+import Alarmes from "./bausano/Alarmes";
+import { fmt, fmtDT, fmtDur } from "./bausano/util";
+import "./bausano/hmi.css";
 import "./ExtrusoraBausanoView.css";
 
 // Etapas publicadas pelo CLP em D0. Mesma cor no badge e nos cards.
@@ -17,25 +24,6 @@ const ETAPAS = {
 };
 
 // ── helpers ───────────────────────────────────────────────────────────────────
-
-function fmt(v, dec = 1) {
-  if (v === null || v === undefined || isNaN(v)) return "—";
-  return Number(v).toLocaleString("pt-BR", {
-    minimumFractionDigits: dec, maximumFractionDigits: dec,
-  });
-}
-
-function fmtDT(iso) {
-  if (!iso) return "—";
-  try { return new Date(iso).toLocaleString("pt-BR"); } catch { return iso; }
-}
-
-function fmtDur(s) {
-  if (s === null || s === undefined || isNaN(s)) return "em andamento";
-  if (s < 60) return `${Math.round(s)}s`;
-  const m = Math.floor(s / 60), r = Math.round(s % 60);
-  return `${m}min ${r}s`;
-}
 
 function toLocalDT(date) {
   const p = (n) => String(n).padStart(2, "0");
@@ -51,7 +39,7 @@ function estadoBausano(atual) {
   return { label: e.label.toUpperCase(), color: e.cor, bg, pulse: atual.etapa === 1 || atual.etapa === 3 };
 }
 
-// ── cards ─────────────────────────────────────────────────────────────────────
+// ── card de indicador (usado no Relatório) ─────────────────────────────────────
 
 function Card({ label, value, unit, color, dec = 1, destaque }) {
   return (
@@ -60,62 +48,6 @@ function Card({ label, value, unit, color, dec = 1, destaque }) {
       <div className="eb-card-value" style={{ color }}>
         {fmt(value, dec)}
         {unit && <span className="eb-card-unit"> {unit}</span>}
-      </div>
-    </div>
-  );
-}
-
-// ── zonas do canhão (até 18) ───────────────────────────────────────────────────
-
-const TOL_ZONA = 3;
-
-// Cor por status: compara o PV ao setpoint/aviso/parada configurados (ou aos
-// defaults vindos do backend). Puramente visual — não é o alarme real da máquina.
-function corZona(pv, cfg) {
-  if (pv === null || pv === undefined || isNaN(pv) || !cfg) {
-    return { cor: "#9ca3af", bg: "#f3f4f6", pulse: false };
-  }
-  const { setpoint: sp, aviso, parada } = cfg;
-  if (parada != null && pv >= parada) return { cor: "#dc2626", bg: "#fee2e2", pulse: true };
-  if (aviso  != null && pv >= aviso)  return { cor: "#ea580c", bg: "#ffedd5", pulse: false };
-  if (sp != null && Math.abs(pv - sp) <= TOL_ZONA) return { cor: "#16a34a", bg: "#f0fdf4", pulse: false };
-  if (sp != null && pv > sp + TOL_ZONA) return { cor: "#d97706", bg: "#fef3c7", pulse: false };
-  return { cor: "#3b82f6", bg: "#eff6ff", pulse: false };
-}
-
-function ZonasCanhao({ zonas, config, selecionada, onSelect }) {
-  if (!zonas?.length) return null;
-  const cfgPorZona = Object.fromEntries((config || []).map((c) => [c.zona, c]));
-  return (
-    <div className="md-card">
-      <div className="md-card-title">
-        Zonas do canhão
-        <span className="md-card-title-sub">alimentação → cabeça · clique numa zona para configurar e ver o gráfico</span>
-      </div>
-      <div className="eb-zonas">
-        {zonas.map((z) => {
-          const cfg = cfgPorZona[z.n];
-          const cor = corZona(z.pv, cfg);
-          const sel = selecionada === z.n;
-          const alvo = cfg?.parada ?? (cfg?.setpoint != null ? cfg.setpoint + 20 : null);
-          const fracao = alvo ? Math.max(0.03, Math.min(1, (z.pv - 25) / (alvo - 25))) : 0.03;
-          return (
-            <button
-              key={z.n}
-              type="button"
-              className={`eb-zona${sel ? " eb-zona-sel" : ""}${cor.pulse ? " eb-zona-pulse" : ""}`}
-              style={{ borderColor: cor.cor, background: cor.bg }}
-              onClick={() => onSelect?.(z.n)}
-            >
-              <div className="eb-zona-n">Z{z.n}</div>
-              <div className="eb-zona-gauge">
-                <div className="eb-zona-gauge-fill" style={{ height: `${fracao * 100}%`, background: cor.cor }} />
-              </div>
-              <div className="eb-zona-pv" style={{ color: cor.cor }}>{fmt(z.pv, 0)}</div>
-              <div className="eb-zona-sp">SP {fmt(z.sp, 0)}</div>
-            </button>
-          );
-        })}
       </div>
     </div>
   );
@@ -265,28 +197,6 @@ function ZonaConfigPanel({ machineId, zona, cfg, onSaved }) {
   );
 }
 
-// ── motores (2 ou 4) ───────────────────────────────────────────────────────────
-
-function MotoresInversor({ motores }) {
-  if (!motores?.length) return null;
-  return (
-    <div className="md-card">
-      <div className="md-card-title">
-        Motores — corrente no inversor
-        <span className="md-card-title-sub">{motores.length} motor(es) nesta máquina</span>
-      </div>
-      <div className="eb-motores">
-        {motores.map((a, i) => (
-          <div key={i} className="eb-motor">
-            <div className="eb-motor-n">MOTOR {i + 1}</div>
-            <div className="eb-motor-a">{fmt(a, 1)}<small> A</small></div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 // ── alarmes recentes ───────────────────────────────────────────────────────────
 
 function AlarmesLista({ alarmes, vazio }) {
@@ -312,9 +222,19 @@ function AlarmesLista({ alarmes, vazio }) {
 
 // ── aba Tempo Real ─────────────────────────────────────────────────────────────
 
-function AbaTempoReal({ data, machineId }) {
+function Relogio() {
+  const [agora, setAgora] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setAgora(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return <span className="hmi-relogio">{agora.toLocaleTimeString("pt-BR")}</span>;
+}
+
+function AbaTempoReal({ data, machineId, onHistorico }) {
   const b = data.bausano;
   const atual = b?.atual;
+  const lim = b?.limites;
   const est = estadoBausano(atual);
   const [zonaSelecionada, setZonaSelecionada] = useState(1);
   const [zonasConfig, setZonasConfig] = useState([]);
@@ -329,43 +249,59 @@ function AbaTempoReal({ data, machineId }) {
   useEffect(() => { carregarConfig(); }, [carregarConfig]);
 
   const cfgSelecionada = zonasConfig.find((c) => c.zona === zonaSelecionada) || null;
+  const nMotores = atual?.num_motores ?? b?.motores?.length ?? 0;
+  const corrTotal = b?.motores?.length ? b.motores.reduce((s, a) => s + a, 0) : null;
+  const rpmMedio = atual?.rpms?.length ? atual.rpms.reduce((s, r) => s + r, 0) / atual.rpms.length : null;
+  // aquecimento ligado só nas etapas 1 (aquecendo), 2 (pronto) e 3 (produzindo); 0 = parado, 4 = alarme de parada
+  const ligada = [1, 2, 3].includes(atual?.etapa);
+  const alarmeAtivo = atual?.parada || atual?.aviso;
 
   return (
     <div className="eb-tab-body">
-      <div className="eb-status-strip">
-        <div className="eb-status-main">
-          <span className="eb-status-badge" style={{ color: est.color, background: est.bg }}>
-            <span className={`eb-status-dot${est.pulse ? " eb-status-dot-pulse" : ""}`} style={{ background: est.color }} />
+      <section className="hmi-panel" aria-label="Painel de operação da extrusora">
+        <header className="hmi-bar">
+          <div className="hmi-bar-nome">
+            <span className="hmi-bar-eyebrow">Extrusora</span>
+            <span className="hmi-bar-titulo">{data.nome}</span>
+          </div>
+          <span className="hmi-estado" style={{ "--cor": est.color }} role="status">
+            <span className={`hmi-estado-ponto${est.pulse ? " pulse" : ""}`} />
             {est.label}
           </span>
-        </div>
-        <div className="eb-macros">
-          <div className="eb-macro">
-            <span className="eb-macro-label">Motores</span>
-            <span className="eb-macro-value">{atual?.num_motores ?? "—"}</span>
+          <span className={`hmi-ok${alarmeAtivo ? " alerta" : ""}`}>{alarmeAtivo ? "ALARME" : "OK"}</span>
+          <div className="hmi-bar-info">
+            <span>{nMotores || "—"} motor(es)</span>
+            <span>{atual?.num_zonas ?? "—"} zonas</span>
+            <Relogio />
           </div>
-          <div className="eb-macro">
-            <span className="eb-macro-label">Zonas</span>
-            <span className="eb-macro-value">{atual?.num_zonas ?? "—"}</span>
-          </div>
+        </header>
+
+        <div className="hmi-gauges">
+          <Gauge titulo="Pressão da cabeça" valor={atual?.pressao_bar} unidade="BAR" max={(lim?.pressao_parada ?? 205) + 10}
+            aviso={lim?.pressao_max} limite={lim?.pressao_parada} />
+          <Gauge titulo="Força axial das roscas" valor={atual?.tonelada_atual} unidade="TON" dec={1} max={(lim?.tonelada_max ?? 50) * 1.25}
+            aviso={lim?.tonelada_max} subTitulo="mín / máx"
+            sub={atual ? `${fmt(atual.tonelada_min, 1)} / ${fmt(atual.tonelada_max, 1)} t` : "—"} />
+          <Gauge titulo="Corrente da extrusora" valor={corrTotal} unidade="AMP" dec={1}
+            max={(lim?.corrente_nom ?? 150) * Math.max(nMotores, 1) * 1.15} aviso={(lim?.corrente_nom ?? 150) * Math.max(nMotores, 1)}
+            subTitulo="soma dos" sub={`${nMotores || "—"} motor(es)`} />
+          <Gauge titulo="Rotação da extrusora" valor={rpmMedio} unidade="RPM" dec={1} max={lim?.rpm_max ?? 70}
+            aviso={lim?.rpm_nom ? lim.rpm_nom * 1.05 : undefined} limite={lim?.rpm_max} subTitulo="limite do motor" sub={lim ? `${fmt(lim.rpm_max, 1)} RPM` : "—"} />
+          <Gauge titulo="Rotação do dosador" valor={atual?.rpm_dosador} unidade="RPM" dec={1}
+            max={(lim?.dosador_rpm_nom ?? 30) * 1.5} subTitulo="corrente" sub={atual?.corrente_dosador != null ? `${fmt(atual.corrente_dosador, 1)} A` : "—"} />
         </div>
-      </div>
 
-      <div className="eb-cards">
-        <Card label="PRESSÃO DA CABEÇA" value={atual?.pressao_bar}    unit="bar" color="#dc2626" dec={0} destaque />
-        <Card label="FORÇA"             value={atual?.forca_kn}      unit="kN"  color="#7c3aed" dec={0} />
-        <Card label="TONELADA ATUAL"    value={atual?.tonelada_atual} unit="t"  color="#0891b2" dec={2} />
-        <Card label="TONELADA MÍN."     value={atual?.tonelada_min}   unit="t"  color="#6b7280" dec={2} />
-        <Card label="TONELADA MÁX."     value={atual?.tonelada_max}   unit="t"  color="#6b7280" dec={2} />
-      </div>
+        <Cilindro zonas={b?.zonas} config={zonasConfig} selecionada={zonaSelecionada} onSelect={setZonaSelecionada}
+          ligada={ligada} pressao={atual?.pressao_bar} />
+      </section>
 
-      <MotoresInversor motores={b?.motores} />
-      <ZonasCanhao
-        zonas={b?.zonas}
-        config={zonasConfig}
-        selecionada={zonaSelecionada}
-        onSelect={setZonaSelecionada}
-      />
+      <Motores motores={b?.motores} rpms={atual?.rpms} limites={lim}
+        dosador={atual ? { rpm: atual.rpm_dosador, corrente: atual.corrente_dosador } : null} />
+
+      <Tendencia machineId={machineId} limites={lim} numMotores={nMotores}
+        tonelada={atual ? { min: atual.tonelada_min, max: atual.tonelada_max, atual: atual.tonelada_atual } : null} />
+
+      <Alarmes atual={atual} alarmes={b?.alarmes_recentes} onHistorico={onHistorico} />
 
       <div className="eb-zona-detalhe">
         <div className="md-card">
@@ -381,14 +317,6 @@ function AbaTempoReal({ data, machineId }) {
           cfg={cfgSelecionada}
           onSaved={carregarConfig}
         />
-      </div>
-
-      <div className="md-card">
-        <div className="md-card-title">
-          Alarmes recentes
-          <span className="md-card-title-sub">últimas 24h — aviso e parada</span>
-        </div>
-        <AlarmesLista alarmes={b?.alarmes_recentes} />
       </div>
     </div>
   );
@@ -609,7 +537,7 @@ export default function ExtrusoraBausanoView({ data, machineId }) {
         </button>
       </div>
 
-      {aba === "tempo_real" ? <AbaTempoReal data={data} machineId={machineId} /> : <AbaRelatorio data={data} machineId={machineId} />}
+      {aba === "tempo_real" ? <AbaTempoReal data={data} machineId={machineId} onHistorico={() => setAba("relatorio")} /> : <AbaRelatorio data={data} machineId={machineId} />}
     </div>
   );
 }
