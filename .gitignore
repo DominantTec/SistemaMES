@@ -45,3 +45,6 @@ dist-ssr/
 .env.*
 !.env.example
 !.env.v2.example
+
+# config local do Claude Code (pode conter senhas)
+.claude/settings.local.json
