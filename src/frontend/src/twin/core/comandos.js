@@ -11,5 +11,7 @@ async function post(caminho, corpo) {
 }
 
 export const enviarComando = (machineId, acao, arg) => post(`/api/twin/${machineId}/comando`, { acao, arg });
-export const aplicarCenario = (machineId, rpmPct, offsetC) =>
-  post(`/api/twin/${machineId}/aplicar`, { rpm_pct: rpmPct, offset_c: offsetC });
+export const aplicarCenario = (machineId, { rpmPct, offsetC, offsetFerC = 0, alimPct = 100 }) =>
+  post(`/api/twin/${machineId}/aplicar`, {
+    rpm_pct: rpmPct, offset_c: offsetC, offset_ferramenta_c: offsetFerC, alimentacao_pct: alimPct,
+  });

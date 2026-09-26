@@ -19,14 +19,27 @@ import { useSimulacao } from "../useSimulacao";
 import "../twin.css";
 import "../twin-sim.css";
 
+// KPIs da máquina + "efeito da última alteração": vazão de agora vs. a de antes do último "Aplicar na máquina".
+function kpisComEfeito(manifest, frame, derived, ultima, simAtivo) {
+  const base = manifest.kpis(frame, derived);
+  if (!ultima || simAtivo || !frame || !(ultima.vazaoAntes > 1)) return base;
+  const antes = ultima.vazaoAntes, agora = frame.vazao;
+  const pct = (agora / antes - 1) * 100;
+  return [...base, {
+    rotulo: "Efeito da alteração",
+    valor: `${pct > 0 ? "+" : ""}${pct.toFixed(1).replace(".", ",")}%`,
+    un: `${Math.round(antes)} → ${Math.round(agora)} kg/h`,
+  }];
+}
+
 export default function TwinShell({ manifest, machineId }) {
   const live = useLiveMachine(machineId, manifest.toFrame);
   const { temPermissao } = useAuth();
   const gerencia = temPermissao("twin:gerenciar");
   // Só o que este componente usa — assim o hover (que muda a cada movimento do mouse) não o re-renderiza.
-  const { selectedId, presentation, mode, previsao, cursor, painelPecas, clearSelection } = useTwin(useShallow((s) => ({
+  const { selectedId, presentation, mode, previsao, cursor, painelPecas, clearSelection, ultimaAplicacao } = useTwin(useShallow((s) => ({
     selectedId: s.selectedId, presentation: s.presentation, mode: s.mode, previsao: s.previsao,
-    cursor: s.cursor, painelPecas: s.painelPecas, clearSelection: s.clearSelection,
+    cursor: s.cursor, painelPecas: s.painelPecas, clearSelection: s.clearSelection, ultimaAplicacao: s.ultimaAplicacao,
   })));
   const simAtivo = mode === "simulacao" && !!manifest.simulacao;
   const simEstado = useSimulacao(machineId, manifest, simAtivo);
@@ -97,7 +110,7 @@ export default function TwinShell({ manifest, machineId }) {
       )}
       {!presentation && simAtivo && <Timeline manifest={manifest} />}
       {!presentation && <CamControls />}
-      <KpiRibbon kpis={manifest.kpis(frame, derived)} previsto={simAtivo && !!frameSim} />
+      <KpiRibbon kpis={kpisComEfeito(manifest, frame, derived, ultimaAplicacao, simAtivo)} previsto={simAtivo && !!frameSim} />
       {!presentation && !selDef && !simAtivo && (
         <div className="tw-hint">Clique em um componente · arraste para girar · botão direito move · role para aproximar</div>
       )}

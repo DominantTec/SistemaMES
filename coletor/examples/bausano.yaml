@@ -89,6 +89,16 @@ devices:
     scale: 0.1
     unit: °C
     description: ajuste dos setpoints com viés de +50 (°C = valor - 50) — eco do comando 3xxxx
+  - name: alimentacao_pct_aplicado
+    address: 8
+    scale: 0.1
+    unit: '%'
+    description: alimentação do dosador aplicada, em % — eco do comando 4xxxx
+  - name: ajuste_ferramenta_c
+    address: 9
+    scale: 0.1
+    unit: °C
+    description: ajuste EXTRA da ferramenta (zonas 11-18) com viés de +50 (°C = valor - 50) — eco do comando 5xxxx
   - name: vazao_kg_h
     address: 17
     scale: 0.1

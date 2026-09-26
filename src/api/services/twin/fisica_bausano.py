@@ -52,11 +52,34 @@ class Params:
     frac_pressao_seguro: float = 0.90  # otimizador não passa de 90% da pressão de parada
     delta_offset_max: float = 15.0     # °C — acima disso há risco de degradação do material
     # ── atuadores (o que separa "regime" de "transitório") ─────────────────────
+    # ── dosador e zonas ────────────────────────────────────────────────────────
+    dosador_rpm_nom: float = 30.0      # RPM do dosador com as roscas em regime nominal
+    n_zonas_cilindro: int = 10         # zonas 1..10 = cilindro; 11.. = ferramenta (matriz)
     rampa_rpm_por_s: float = 2.0       # RPM/s — rampa de aceleração/desaceleração do inversor
     atraso_parada_s: float = 3.0       # s — pressão precisa ficar acima do limite por este tempo p/ o CLP travar
 
 
 DEFAULT = Params()
+
+
+def com_material(p: Params, visc_pct: float = 100.0) -> Params:
+    """Lote de material mais (ou menos) viscoso: escala a pressão e a força de regime."""
+    v = max(0.5, float(visc_pct)) / 100.0
+    if abs(v - 1.0) < 1e-9:
+        return p
+    return replace(p, pressao_max=p.pressao_max * v, forca_max_kn=p.forca_max_kn * v)
+
+
+def perfil_sp(p: Params, sp_base: List[float], offset_c: float = 0.0, offset_fer_c: float = 0.0) -> List[float]:
+    """Setpoint efetivo de cada zona: base + ajuste geral + ajuste extra da ferramenta (zonas 11..)."""
+    return [sp + offset_c + (offset_fer_c if i >= p.n_zonas_cilindro else 0.0) for i, sp in enumerate(sp_base)]
+
+
+def offset_medio(p: Params, offset_c: float = 0.0, offset_fer_c: float = 0.0) -> float:
+    """Ajuste médio sobre todas as zonas — é o que a viscosidade do material "enxerga"."""
+    n = max(1, p.n_zonas)
+    n_fer = max(0, n - p.n_zonas_cilindro)
+    return offset_c + offset_fer_c * n_fer / n
 
 
 # ── relações estáticas ──────────────────────────────────────────────────────────
@@ -114,9 +137,11 @@ def potencia_aquecimento_kw(pvs: List[float], ligado: bool, p: Params = DEFAULT)
 
 def montar_frame(p: Params, *, etapa: int, aviso: bool, parada: bool, n_ativos: int,
                  rpms: List[float], pvs: List[float], sps: List[float],
-                 tempo: float, ligado: bool, dt_rel: float) -> Dict[str, Any]:
+                 tempo: float, ligado: bool, dt_rel: float, alim: float = 1.0) -> Dict[str, Any]:
+    """`alim` (0..1) = fração da alimentação que o dosador entrega: com o silo raso a rosca gira mas
+    não enche, e a vazão, a pressão e a força caem na mesma proporção."""
     rp = list(rpms) + [0.0] * (p.n_motores - len(rpms))
-    fr = frac_rpm(rp, p)
+    fr = frac_rpm(rp, p) * alim
     correntes = [corrente(r, p) for r in rp]
     kw_mot = potencia_motores_kw(correntes, p)
     kw = kw_mot + potencia_aquecimento_kw(pvs, ligado, p)
@@ -135,23 +160,27 @@ def montar_frame(p: Params, *, etapa: int, aviso: bool, parada: bool, n_ativos: 
         "motores": [{"a": round(c, 2), "rpm": round(r, 2)} for c, r in zip(correntes, rp)],
         "zonas": [{"pv": round(pv, 2), "sp": round(sp, 2)} for pv, sp in zip(pvs, sps)],
         "tMedia": round(sum(pvs) / len(pvs), 2) if pvs else T_AMB,
-        "vazao": round(vazao_kg_h(rp, p), 1),
+        "vazao": round(vazao_kg_h(rp, p) * alim, 1),
         "kw": round(kw, 2),
+        "dosador": round(p.dosador_rpm_nom * fr, 1),
     }
 
 
 # ── regime permanente (analítico) ────────────────────────────────────────────────
 
 def regime(p: Params, sp_base: List[float], *, rpm_pct: float = 100.0, offset_c: float = 0.0,
-           n_ativos: Optional[int] = None) -> Dict[str, Any]:
+           n_ativos: Optional[int] = None, offset_fer_c: float = 0.0, alim_pct: float = 100.0,
+           visc_pct: float = 100.0) -> Dict[str, Any]:
     """Estado de regime permanente em produção para um ajuste (rpm %, offset térmico, motores)."""
+    p = com_material(p, visc_pct)
     n_ativos = p.n_motores if n_ativos is None else max(0, min(int(n_ativos), p.n_motores))
     rpm = p.rpm_nom * rpm_pct / 100.0
     rpms = [rpm] * n_ativos + [0.0] * (p.n_motores - n_ativos)
-    sps = [sp + offset_c for sp in sp_base]
+    sps = perfil_sp(p, sp_base, offset_c, offset_fer_c)
     pvs = [sp + p.calor_visc for sp in sps]
     frame = montar_frame(p, etapa=3, aviso=False, parada=False, n_ativos=n_ativos, rpms=rpms,
-                         pvs=pvs, sps=sps, tempo=0.0, ligado=True, dt_rel=offset_c)
+                         pvs=pvs, sps=sps, tempo=0.0, ligado=True,
+                         dt_rel=offset_medio(p, offset_c, offset_fer_c), alim=alim_pct / 100.0)
     frame["corrente_max"] = max((m["a"] for m in frame["motores"]), default=0.0)
     return frame
 
@@ -189,13 +218,16 @@ def grade_tempo(horizonte_s: float) -> List[float]:
 
 def simular(p: Params, sp_base: List[float], estado0: Dict[str, Any], *, rpm_pct: float = 100.0,
             offset_c: float = 0.0, n_ativos: Optional[int] = None, horizonte_s: float = 1800.0,
-            partida: bool = False) -> Dict[str, Any]:
+            partida: bool = False, offset_fer_c: float = 0.0, alim_pct: float = 100.0,
+            visc_pct: float = 100.0) -> Dict[str, Any]:
     """Integra o modelo a partir de `estado0` ({pv:[..], rpm:[..], etapa, parada}) e devolve frames.
 
     `partida=True` liga a máquina mesmo que esteja parada (para "e se eu der partida agora?").
     """
+    p = com_material(p, visc_pct)
+    alim = max(0.0, alim_pct) / 100.0
     n_ativos = p.n_motores if n_ativos is None else max(0, min(int(n_ativos), p.n_motores))
-    sps = [sp + offset_c for sp in sp_base]
+    sps = perfil_sp(p, sp_base, offset_c, offset_fer_c)
     pvs = list(estado0.get("pv") or [T_AMB] * p.n_zonas)
     rpms = list(estado0.get("rpm") or [0.0] * p.n_motores)
     rpms += [0.0] * (p.n_motores - len(rpms))
@@ -225,7 +257,8 @@ def simular(p: Params, sp_base: List[float], estado0: Dict[str, Any], *, rpm_pct
             etapa = 4 if parada else 3 if produzindo else (2 if ligado and all(abs(pv - sp) <= TOL_ZONA for pv, sp in zip(pvs, sps)) else 1 if ligado else 0)
             av = aviso_atual() and ligado
             fr = montar_frame(p, etapa=etapa, aviso=av, parada=parada, n_ativos=n_ativos, rpms=rpms, pvs=pvs,
-                              sps=sps, tempo=tempo0 + t, ligado=ligado, dt_rel=(sum(pvs) / len(pvs) - sum(sp_base) / len(sp_base) - p.calor_visc) if produzindo else 0.0)
+                              sps=sps, tempo=tempo0 + t, ligado=ligado, alim=alim,
+                              dt_rel=(sum(pvs) / len(pvs) - sum(sp_base) / len(sp_base) - p.calor_visc) if produzindo else 0.0)
             fr["t"] = grade[idx]
             frames.append(fr)
             if av and not aviso_prev:
@@ -257,7 +290,7 @@ def simular(p: Params, sp_base: List[float], estado0: Dict[str, Any], *, rpm_pct
                 rpms[i] = 0.0
         if produzindo and not parada:
             dt_rel = sum(pvs) / len(pvs) - sum(sp_base) / len(sp_base) - p.calor_visc
-            pr = pressao(frac_rpm(rpms, p), dt_rel, p)
+            pr = pressao(frac_rpm(rpms, p) * alim, dt_rel, p)
             t_acima = t_acima + dt if pr > p.pressao_parada else 0.0
             if t_acima >= p.atraso_parada_s:
                 parada, ligado, produzindo = True, False, False
@@ -267,8 +300,16 @@ def simular(p: Params, sp_base: List[float], estado0: Dict[str, Any], *, rpm_pct
                                        f"{p.atraso_parada_s:.0f} s — CLP trava a máquina"})
         t += dt
 
+    # produção acumulada (kg) ao longo do cenário: integral da vazão (regra do trapézio)
+    kg = 0.0
+    for i, fr in enumerate(frames):
+        if i:
+            dt_h = (fr["t"] - frames[i - 1]["t"]) / 3600.0
+            kg += (frames[i - 1]["vazao"] + fr["vazao"]) / 2.0 * dt_h
+        fr["kg"] = round(kg, 2)
+
     return {"frames": frames, "eventos": eventos, "t_parada_s": t_parada,
-            "horizonte_s": horizonte_s, "instantes": grade}
+            "horizonte_s": horizonte_s, "instantes": grade, "producao_kg": round(kg, 1)}
 
 
 # ── otimização (prescritiva) ─────────────────────────────────────────────────────

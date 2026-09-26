@@ -86,7 +86,7 @@ ROSCA_RPM_SP  = P.rpm_nom
 # ---------- dosador (alimentador gravimétrico/volumétrico) ----------
 # Acompanha a rotação das roscas: alimenta proporcionalmente à vazão. Sem cadastro no modelo
 # físico do twin — é só uma grandeza a mais publicada para a IHM (D28/D29).
-DOSADOR_RPM_NOM = 30.0        # RPM em regime nominal das roscas
+DOSADOR_RPM_NOM = P.dosador_rpm_nom   # RPM em regime nominal das roscas (mesmo valor do modelo do twin)
 DOSADOR_I0, DOSADOR_K_I = 1.5, 0.16   # A: corrente de vazio e por RPM
 
 # ---------- limiares dos alarmes reais (organicamente disparados) ----------
@@ -134,6 +134,8 @@ class Sim:
         self._zerar_tudo()
         self.rpm_pct = 100.0      # ajuste operacional (comando 2xxxx) — % da rotação nominal
         self.offset_c = 0.0       # ajuste operacional (comando 3xxxx) — °C somados aos SPs
+        self.offset_fer_c = 0.0   # ajuste extra da ferramenta, zonas 11..18 (comando 5xxxx) — °C
+        self.alim_pct = 100.0     # alimentação do dosador (comando 4xxxx) — % do que a rosca consome
 
     def _zerar_tudo(self):
         self.tempo = 0.0
@@ -165,7 +167,7 @@ sim = Sim()
 
 
 def zonas_sp():
-    return [sp + sim.offset_c for sp in ZONAS_SP_BASE]
+    return fb.perfil_sp(P, ZONAS_SP_BASE, sim.offset_c, sim.offset_fer_c)
 
 
 def _todas_zonas_prontas():
@@ -180,6 +182,8 @@ def _tratar_comando():
         901..918  superaquecer a zona N (pico térmico longo -> alarme de aviso)
         20000+10·p  rotação das roscas em p % da nominal (20..150 %)
         30000+10·(o+50)  ajuste de setpoint de todas as zonas em o °C (-30..+30)
+        40000+10·a  alimentação do dosador em a % (20..100)
+        50000+10·(o+50)  ajuste EXTRA da ferramenta (zonas 11..18) em o °C (-30..+30)
     """
     cmd = get_word(100)
     if cmd == 0:
@@ -216,6 +220,10 @@ def _tratar_comando():
         sim.rpm_pct = max(20.0, min(150.0, (cmd - 20000) / 10.0))
     elif 30000 <= cmd < 40000:            # ajuste de setpoint (°C)
         sim.offset_c = max(-30.0, min(30.0, (cmd - 30000) / 10.0 - 50.0))
+    elif 40000 <= cmd < 50000:            # alimentação do dosador (% do que a rosca consome)
+        sim.alim_pct = max(20.0, min(100.0, (cmd - 40000) / 10.0))
+    elif 50000 <= cmd < 60000:            # ajuste extra da ferramenta, zonas 11..18 (°C)
+        sim.offset_fer_c = max(-30.0, min(30.0, (cmd - 50000) / 10.0 - 50.0))
     set_word(100, 0)
 
 
@@ -275,12 +283,13 @@ def _passo(dt_real, dt):
         sim.corrente[i] = base * (1.0 + (FALHA_FATOR_MAX - 1.0) * sim.falha[i]) if base > 0 else 0.0
 
     # ---- dosador: segue a fração de rotação das roscas (com a mesma inércia) ----
-    sim.dosador_rpm = _aproxima(sim.dosador_rpm, DOSADOR_RPM_NOM * fb.frac_rpm(sim.motor_rpm, P), 0.4, dt)
+    alim = sim.alim_pct / 100.0
+    sim.dosador_rpm = _aproxima(sim.dosador_rpm, DOSADOR_RPM_NOM * fb.frac_rpm(sim.motor_rpm, P) * alim, 0.4, dt)
 
     # ---- pressão/força de cabeça: proporcionais à vazão e reduzidas pela temperatura
     # (viscosidade). Ondulação contínua (pulsação real de rosca/matriz) pra não travar num
     # número fixo em regime ----
-    frac = fb.frac_rpm(sim.motor_rpm, P)
+    frac = fb.frac_rpm(sim.motor_rpm, P) * alim   # alimentação baixa: a rosca gira mas não enche
     ondulacao = 0.0
     if frac > 0.05:
         ondulacao = math.sin(sim.tempo * 0.35) * 0.03 + math.sin(sim.tempo * 1.1 + 1.7) * 0.012
@@ -305,7 +314,7 @@ def _passo(dt_real, dt):
         sim.tonelada_max = sim.tonelada_atual if sim.tonelada_max is None else max(sim.tonelada_max, sim.tonelada_atual)
 
     # ---- vazão estimada e potência elétrica ----
-    sim.vazao = fb.vazao_kg_h(sim.motor_rpm, P)
+    sim.vazao = fb.vazao_kg_h(sim.motor_rpm, P) * alim
     sim.kw = fb.potencia_motores_kw(sim.corrente, P) + fb.potencia_aquecimento_kw(sim.zonas, sim.ligado, P)
 
     # ---- relógio só corre com a máquina ligada ----
@@ -334,6 +343,8 @@ def _publicar():
     set_word(5, 49 if sim.produzindo else 0)
     set_word(6, sim.rpm_pct * 10)              # x10 -> % da rotação nominal (ajuste aplicado)
     set_word(7, (sim.offset_c + 50.0) * 10)    # x10, viés 50 -> °C de ajuste de setpoint = valor/10 − 50
+    set_word(8, sim.alim_pct * 10)             # x10 -> % de alimentação do dosador (ajuste aplicado)
+    set_word(9, (sim.offset_fer_c + 50.0) * 10)  # x10, viés 50 -> °C de ajuste extra da ferramenta
 
     set_word(10, sim.pressao * 10)             # x10 -> bar
     set_word(12, sim.forca * 10)               # x10 -> kN
@@ -374,7 +385,7 @@ async def main():
     print("  D(n) -> holding register n direto | words sem sinal, escaladas")
     print("  Comando D100: 1=partida 2=parar 3=forcar_aviso 4=forcar_parada 5=zerar_tonelada 6=reset_geral")
     print("                701..704=degradar motor · 800=limpar falhas · 901..918=superaquecer zona")
-    print("                20000+10·%rotacao · 30000+10·(°C+50)")
+    print("                20000+10·%rotacao · 30000+10·(°C+50) · 40000+10·%alimentacao · 50000+10·(°C+50) ferramenta")
     print("  Alarmes D1 (aviso) / D2 (parada) — cada troca vira uma linha em tb_log_registrador (dedupe-on-change).")
     asyncio.create_task(updater())
     try:

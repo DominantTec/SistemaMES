@@ -70,10 +70,22 @@ def _estado0(snap: Dict[str, Any], p: fb.Params) -> Dict[str, Any]:
     }
 
 
+def _config_atual(snap: Dict[str, Any]) -> Dict[str, float]:
+    """Ajustes que a máquina está rodando AGORA (ecos publicados pelo CLP)."""
+    a = snap["atual"]
+    return {
+        "rpm_pct": float(a.get("rpm_pct") or 100.0),
+        "offset_c": float(a.get("offset_c") or 0.0),
+        "offset_fer_c": float(a.get("offset_fer_c") or 0.0),
+        "alim_pct": float(a.get("alimentacao_pct") or 100.0),
+    }
+
+
 def _sp_base(snap: Dict[str, Any]) -> List[float]:
-    """Setpoints "de projeto": o que o CLP publica menos o offset já aplicado (se houver)."""
-    off = float(snap["atual"].get("offset_c") or 0.0)
-    return [z["sp"] - off for z in snap["zonas"]]
+    """Setpoints "de projeto": o que o CLP publica menos os ajustes já aplicados (geral e da ferramenta)."""
+    c = _config_atual(snap)
+    n_cil = fb.DEFAULT.n_zonas_cilindro
+    return [z["sp"] - c["offset_c"] - (c["offset_fer_c"] if i >= n_cil else 0.0) for i, z in enumerate(snap["zonas"])]
 
 
 def _snapshot_ou_erro(machine_id: int) -> Dict[str, Any]:
@@ -85,10 +97,15 @@ def _snapshot_ou_erro(machine_id: int) -> Dict[str, Any]:
 
 # ── cenário (what-if) ─────────────────────────────────────────────────────────────
 
-def _resumo(p: fb.Params, sp_base: List[float], cen: Dict[str, Any], sim: Dict[str, Any]) -> Dict[str, Any]:
-    reg = fb.regime(p, sp_base, rpm_pct=cen["rpm_pct"], offset_c=cen["offset_c"], n_ativos=cen["n_ativos"])
-    base = fb.regime(p, sp_base)
-    risco = fb.avaliar_risco(p, reg, cen["offset_c"])
+def _resumo(p: fb.Params, sp_base: List[float], cen: Dict[str, Any], sim: Dict[str, Any],
+            atual: Dict[str, float]) -> Dict[str, Any]:
+    reg = fb.regime(p, sp_base, rpm_pct=cen["rpm_pct"], offset_c=cen["offset_c"], n_ativos=cen["n_ativos"],
+                    offset_fer_c=cen["offset_fer_c"], alim_pct=cen["alim_pct"], visc_pct=cen["visc_pct"])
+    # a comparação é sempre com o que a máquina roda AGORA (não com o nominal): depois de aplicar um
+    # ajuste, "= atual" significa "igual ao que está rodando"
+    base = fb.regime(p, sp_base, rpm_pct=atual["rpm_pct"], offset_c=atual["offset_c"],
+                     offset_fer_c=atual["offset_fer_c"], alim_pct=atual["alim_pct"])
+    risco = fb.avaliar_risco(p, reg, max(cen["offset_c"], cen["offset_c"] + cen["offset_fer_c"]))
     if sim["t_parada_s"] is not None:
         risco = {"nivel": "alto", "motivos": ["a máquina é travada pelo alarme de parada durante o cenário"] + risco["motivos"]}
     pct = lambda a, b: round((a / b - 1.0) * 100.0, 1) if b else 0.0
@@ -106,25 +123,36 @@ def _resumo(p: fb.Params, sp_base: List[float], cen: Dict[str, Any], sim: Dict[s
         "margem_corrente_pct": round((1 - reg["corrente_max"] / p.i_nom) * 100.0, 1) if reg["corrente_max"] else None,
         "risco": risco,
         "t_parada_s": sim["t_parada_s"],
+        "producao": {
+            "kg": sim["producao_kg"],
+            "kg_base": round(base["vazao"] * sim["horizonte_s"] / 3600.0, 1),
+            "delta_pct": pct(sim["producao_kg"], base["vazao"] * sim["horizonte_s"] / 3600.0),
+            "horizonte_min": round(sim["horizonte_s"] / 60.0, 1),
+        },
     }
 
 
 def simular_cenario(machine_id: int, *, rpm_pct: float = 100.0, offset_c: float = 0.0,
                     motores_ativos: Optional[int] = None, horizonte_min: float = 30.0,
-                    partida: bool = False) -> Dict[str, Any]:
+                    partida: bool = False, offset_ferramenta_c: float = 0.0,
+                    alimentacao_pct: float = 100.0, viscosidade_pct: float = 100.0) -> Dict[str, Any]:
     snap = _snapshot_ou_erro(machine_id)
     p = params_para(machine_id, snap)
     sp = _sp_base(snap)
     n = p.n_motores if motores_ativos is None else max(0, min(int(motores_ativos), p.n_motores))
     horizonte_min = max(1.0, min(float(horizonte_min), 240.0))
     sim = fb.simular(p, sp, _estado0(snap, p), rpm_pct=rpm_pct, offset_c=offset_c, n_ativos=n,
-                     horizonte_s=horizonte_min * 60.0, partida=partida)
-    cen = {"rpm_pct": rpm_pct, "offset_c": offset_c, "n_ativos": n}
+                     horizonte_s=horizonte_min * 60.0, partida=partida, offset_fer_c=offset_ferramenta_c,
+                     alim_pct=alimentacao_pct, visc_pct=viscosidade_pct)
+    cen = {"rpm_pct": rpm_pct, "offset_c": offset_c, "n_ativos": n, "offset_fer_c": offset_ferramenta_c,
+           "alim_pct": alimentacao_pct, "visc_pct": viscosidade_pct}
+    atual = _config_atual(snap)
     return {
         "cenario": {**cen, "horizonte_min": horizonte_min, "partida": partida},
+        "atual": atual,
         "frames": sim["frames"],
         "eventos": sim["eventos"],
-        "resumo": _resumo(p, sp, cen, sim),
+        "resumo": _resumo(p, sp, cen, sim, atual),
         "premissas": premissas(p, machine_id),
     }
 
@@ -141,6 +169,10 @@ def premissas(p: fb.Params, machine_id: Optional[int] = None) -> Dict[str, Any]:
             {"k": "Efeito da temperatura", "v": f"−{p.beta_visc * 100:.1f}% de pressão por °C acima do regime"},
             {"k": "Potência elétrica", "v": f"{p.tensao_v:g} V, cos φ {p.cos_phi:g} + resistências {p.perda_kw_por_c * 1000:.0f} W/°C por zona"},
             {"k": "Limite de parada", "v": f"{p.pressao_parada:g} bar"},
+            {"k": "Alimentação (dosador)", "v": "abaixo de 100 % a rosca gira mas não enche: vazão, pressão e força caem na mesma proporção"},
+            {"k": "Ferramenta", "v": f"zonas {p.n_zonas_cilindro + 1} a {p.n_zonas}: recebem o ajuste geral mais o ajuste extra"},
+            {"k": "Viscosidade do material", "v": "escala a pressão e a força de regime (só na simulação: não se aplica na máquina)"},
+            {"k": "Inversor / alarme", "v": f"rampa de {p.rampa_rpm_por_s:g} RPM/s; parada por pressão após {p.atraso_parada_s:g} s acima do limite"},
         ],
     }
 
@@ -150,7 +182,10 @@ def otimizar_cenario(machine_id: int, motores_ativos: Optional[int] = None) -> D
     p = params_para(machine_id, snap)
     sp = _sp_base(snap)
     r = fb.otimizar(p, sp, n_ativos=motores_ativos)
-    base = r["base"]
+    atual = _config_atual(snap)
+    # vazão/potência "de referência" = o que a máquina roda agora (não o nominal)
+    base = fb.regime(p, sp, rpm_pct=atual["rpm_pct"], offset_c=atual["offset_c"],
+                     offset_fer_c=atual["offset_fer_c"], alim_pct=atual["alim_pct"], n_ativos=motores_ativos)
 
     def pacote(c):
         reg = c["regime"]

@@ -1,7 +1,7 @@
 // Modo Simulação (what-if): painel de cenário, resultado, recomendação do twin e linha do tempo.
 // Tudo é consultivo — nada é enviado à máquina. Os números vêm do modelo do backend
 // (/api/twin/{id}/simular e /otimizar) e o cenário aparece na cena arrastando a linha do tempo.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, XAxis, YAxis } from "recharts";
 import { apiFetch } from "../../../services/api";
 import { aplicarCenario } from "../comandos";
@@ -15,14 +15,15 @@ const COR = { ok: "#34d399", warn: "#fbbf24", fault: "#f87171" };
 
 // ── peças de UI ─────────────────────────────────────────────────────────────────────
 
-function Lever({ def, valor, onChange }) {
+// `marca` = valor que a máquina roda agora (risco no controle); sem ele, usa o padrão.
+function Lever({ def, valor, onChange, marca }) {
   const pct = ((valor - def.min) / (def.max - def.min)) * 100;
-  const padrao = CENARIO_PADRAO[def.id];
+  const padrao = marca ?? CENARIO_PADRAO[def.id];
   const pPad = ((padrao - def.min) / (def.max - def.min)) * 100;
   return (
     <div className="tw-lever">
       <div className="tw-lever-h">
-        <span>{def.rotulo}</span>
+        <span>{def.rotulo}{def.soSimulacao && <i className="tw-so-sim">só simulação</i>}</span>
         <b>{def.sinal ? sinal(valor, 0) : nf(valor, 0)}<em>{def.un}</em></b>
       </div>
       <div className="tw-range" style={{ "--p": `${pct}%`, "--d": `${pPad}%` }}>
@@ -45,11 +46,18 @@ function Resultado({ resumo }) {
   const tom = TOM_RISCO[resumo.risco.nivel];
   return (
     <div className="tw-result">
-      <div className="tw-eyebrow">Impacto previsto (regime)</div>
+      <div className="tw-eyebrow">Impacto previsto · vs. o que a máquina roda agora</div>
       <div className="tw-res-main">
         <b>{nf(r.vazao)}<em>kg/h</em></b>
         <Delta v={resumo.delta.vazao_pct} />
       </div>
+      {resumo.producao && (
+        <div className="tw-res-prod">
+          <span>Produção em {nf(resumo.producao.horizonte_min, 0)} min</span>
+          <b>{nf(resumo.producao.kg, 0)} kg</b>
+          <Delta v={resumo.producao.delta_pct} />
+        </div>
+      )}
       <div className="tw-res-rows">
         <div><span>Potência</span><b>{nf(r.kw)} kW</b><Delta v={resumo.delta.kw_pct} /></div>
         <div><span>Energia por tonelada</span><b>{nf(resumo.kwh_por_ton, 0)} kWh/t</b><span className="tw-mut">atual {nf(resumo.kwh_por_ton_base, 0)}</span></div>
@@ -64,16 +72,19 @@ function Resultado({ resumo }) {
   );
 }
 
-/** Aplica rotação + ajuste de setpoint no CLP. Dois passos (confirmação) — é uma escrita real. */
-function AplicarNaMaquina({ machineId, rpmPct, offsetC }) {
+/** Aplica o cenário no CLP (rotação, temperaturas e alimentação). Dois passos (confirmação) — é uma escrita real. */
+function AplicarNaMaquina({ machineId, cenario, vazaoAtual }) {
   const setMode = useTwin((s) => s.setMode);
+  const setUltimaAplicacao = useTwin((s) => s.setUltimaAplicacao);
   const [fase, setFase] = useState("idle"); // idle | confirmar | enviando | ok | erro
   const [erro, setErro] = useState(null);
+  const { rpmPct, offsetC, offsetFerC, alimPct, viscPct } = cenario;
 
   const enviar = async () => {
     setFase("enviando");
     try {
-      await aplicarCenario(machineId, rpmPct, offsetC);
+      await aplicarCenario(machineId, { rpmPct, offsetC, offsetFerC, alimPct });
+      setUltimaAplicacao({ quando: Date.now(), vazaoAntes: vazaoAtual });
       setFase("ok");
       setTimeout(() => setMode("vivo"), 1400);
     } catch (e) {
@@ -82,11 +93,14 @@ function AplicarNaMaquina({ machineId, rpmPct, offsetC }) {
     }
   };
 
-  if (fase === "ok") return <p className="tw-ok">Aplicado. Acompanhe a resposta no modo ao vivo…</p>;
+  if (fase === "ok") return <p className="tw-ok">Aplicado. Acompanhe a produção no modo ao vivo…</p>;
   if (fase === "confirmar" || fase === "enviando") {
     return (
       <div className="tw-confirma">
-        <p>Enviar à máquina: rotação <b>{nf(rpmPct, 0)}%</b> e <b>{sinal(offsetC, 0)} °C</b> nos setpoints?</p>
+        <p>Enviar à máquina: rotação <b>{nf(rpmPct, 0)}%</b> · setpoints <b>{sinal(offsetC, 0)} °C</b>
+          {offsetFerC !== 0 && <> · ferramenta <b>{sinal(offsetFerC, 0)} °C</b> extra</>}
+          {alimPct !== 100 && <> · alimentação <b>{nf(alimPct, 0)}%</b></>}?
+          {viscPct !== 100 && <span className="tw-mut"> (a viscosidade do material é só simulação e não é enviada)</span>}</p>
         <div className="tw-reco-a">
           <button className="tw-btn-pri" onClick={enviar} disabled={fase === "enviando"}>{fase === "enviando" ? "Enviando…" : "Confirmar"}</button>
           <button className="tw-btn-sec" onClick={() => setFase("idle")} disabled={fase === "enviando"}>Cancelar</button>
@@ -163,13 +177,33 @@ function Recomendacao({ manifest, machineId, motoresAtivos }) {
   );
 }
 
+// ecos do que a máquina roda agora (vêm na resposta do /simular) → chaves do cenário
+const mapAtual = (a) => {
+  if (!a) return {};
+  const m = { rpmPct: a.rpm_pct, offsetC: a.offset_c, offsetFerC: a.offset_fer_c, alimPct: a.alim_pct };
+  return Object.fromEntries(Object.entries(m).filter(([, v]) => v != null));
+};
+
 export function ScenarioPanel({ manifest, machineId, frameVivo, estado, podeAplicar, gerencia }) {
-  const { cenario, setCenario, resetCenario, previsao } = useTwin();
+  const { cenario, setCenario, previsao } = useTwin();
   const sim = manifest.simulacao;
   const nMot = frameVivo?.nMotores || 4;
   const ativos = cenario.motoresAtivos ?? nMot;
   const parada = frameVivo && frameVivo.etapa === 0;
   const [premissas, setPremissas] = useState(false);
+  const atualCfg = useMemo(() => mapAtual(previsao?.atual), [previsao?.atual]);
+  const alvoInicial = { ...CENARIO_PADRAO, ...atualCfg };
+
+  // Na primeira resposta, os controles passam a partir do que a máquina roda agora (não do nominal)
+  const iniciou = useRef(false);
+  useEffect(() => {
+    if (!iniciou.current && previsao?.atual) {
+      iniciou.current = true;
+      setCenario(mapAtual(previsao.atual));
+    }
+  }, [previsao, setCenario]);
+
+  const mudou = ["rpmPct", "offsetC", "offsetFerC", "alimPct"].some((k) => cenario[k] !== alvoInicial[k]);
 
   return (
     <aside className="tw-scenario tw-glass">
@@ -178,12 +212,13 @@ export function ScenarioPanel({ manifest, machineId, frameVivo, estado, podeApli
           <div className="tw-eyebrow">Simulação</div>
           <h2>E se…?</h2>
         </div>
-        <button className="tw-btn-sec" onClick={resetCenario}>Restaurar</button>
+        <button className="tw-btn-sec" onClick={() => setCenario(alvoInicial)}>Restaurar</button>
       </header>
-      <p className="tw-desc" style={{ marginTop: 0 }}>Ajuste os controles: o twin recalcula o processo e mostra o impacto. Nada é enviado à máquina.</p>
+      <p className="tw-desc" style={{ marginTop: 0 }}>Ajuste os controles: o twin recalcula o processo e mostra o impacto sobre a produção.
+        O risco em cada controle marca o valor que a máquina roda agora. Nada é enviado sem você confirmar.</p>
 
       {sim.levers.map((l) => (
-        <Lever key={l.id} def={l} valor={cenario[l.id]} onChange={(v) => setCenario({ [l.id]: v })} />
+        <Lever key={l.id} def={l} valor={cenario[l.id]} marca={atualCfg[l.id]} onChange={(v) => setCenario({ [l.id]: v })} />
       ))}
 
       <div className="tw-lever">
@@ -217,9 +252,9 @@ export function ScenarioPanel({ manifest, machineId, frameVivo, estado, podeApli
 
       <Recomendacao manifest={manifest} machineId={machineId} motoresAtivos={cenario.motoresAtivos} />
 
-      {podeAplicar && previsao && (cenario.rpmPct !== CENARIO_PADRAO.rpmPct || cenario.offsetC !== CENARIO_PADRAO.offsetC) && (
+      {podeAplicar && previsao && mudou && (
         <div className="tw-aplicar">
-          <AplicarNaMaquina machineId={machineId} rpmPct={cenario.rpmPct} offsetC={cenario.offsetC} />
+          <AplicarNaMaquina machineId={machineId} cenario={cenario} vazaoAtual={frameVivo?.vazao} />
         </div>
       )}
 

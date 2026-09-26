@@ -25,6 +25,9 @@ class Cenario(BaseModel):
     motores_ativos: Optional[int] = Field(None, ge=0, le=4)
     horizonte_min: float = Field(30.0, ge=1.0, le=240.0)
     partida: bool = Field(False, description="simular como se a máquina fosse ligada agora")
+    offset_ferramenta_c: float = Field(0.0, ge=-30.0, le=30.0, description="°C EXTRAS nas zonas da ferramenta (11..18)")
+    alimentacao_pct: float = Field(100.0, ge=20.0, le=100.0, description="% de alimentação entregue pelo dosador")
+    viscosidade_pct: float = Field(100.0, ge=70.0, le=130.0, description="viscosidade do material vs. o de projeto (só simulação)")
 
 
 def _chamar(fn, *a, **kw):
@@ -44,7 +47,9 @@ def api_estado(machine_id: int):
 def api_simular(machine_id: int, body: Cenario):
     """What-if: integra o modelo a partir do estado atual e devolve frames + resumo do cenário."""
     return _chamar(tw.simular_cenario, machine_id, rpm_pct=body.rpm_pct, offset_c=body.offset_c,
-                   motores_ativos=body.motores_ativos, horizonte_min=body.horizonte_min, partida=body.partida)
+                   motores_ativos=body.motores_ativos, horizonte_min=body.horizonte_min, partida=body.partida,
+                   offset_ferramenta_c=body.offset_ferramenta_c, alimentacao_pct=body.alimentacao_pct,
+                   viscosidade_pct=body.viscosidade_pct)
 
 
 @router.post("/{machine_id}/otimizar", dependencies=_ver)
@@ -85,6 +90,8 @@ class ComandoBody(BaseModel):
 class AplicarBody(BaseModel):
     rpm_pct: float = Field(..., ge=20.0, le=150.0)
     offset_c: float = Field(0.0, ge=-30.0, le=30.0)
+    offset_ferramenta_c: float = Field(0.0, ge=-30.0, le=30.0)
+    alimentacao_pct: float = Field(100.0, ge=20.0, le=100.0)
 
 
 @router.post("/{machine_id}/comando")
@@ -102,10 +109,11 @@ def api_comando(machine_id: int, body: ComandoBody, usuario=Depends(exige_permis
 def api_aplicar(machine_id: int, body: AplicarBody, usuario=Depends(exige_permissao("twin:gerenciar"))):
     """Aplica no processo o cenário recomendado (rotação + ajuste de setpoint)."""
     try:
-        r = comandos.aplicar(machine_id, body.rpm_pct, body.offset_c)
+        r = comandos.aplicar(machine_id, body.rpm_pct, body.offset_c, body.offset_ferramenta_c, body.alimentacao_pct)
     except comandos.ComandoInvalido as e:
         raise HTTPException(400, str(e))
-    print(f"[twin] {usuario['tx_name']} APLICOU na máquina {machine_id}: rpm {body.rpm_pct}% offset {body.offset_c} °C")
+    print(f"[twin] {usuario['tx_name']} APLICOU na máquina {machine_id}: rpm {body.rpm_pct}% offset {body.offset_c} °C "
+          f"ferramenta {body.offset_ferramenta_c:+g} °C alimentação {body.alimentacao_pct}%")
     return r
 
 

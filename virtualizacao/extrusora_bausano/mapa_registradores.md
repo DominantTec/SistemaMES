@@ -14,6 +14,8 @@ grandezas decimais usam escala (o MES devolve a unidade dividindo por `nu_diviso
 | 5        | `status_maquina`  | R       | 0 ou 49              | Contrato padrão do MES (0 parada · 49 em produção) — cabeçalho/uptime |
 | 6        | `rpm_pct_aplicado` | R      | ×10 → %              | Rotação aplicada, em % da nominal (eco do comando `2xxxx`) |
 | 7        | `ajuste_sp_c`     | R       | ×10, viés 50 → °C    | Ajuste aplicado a todos os setpoints: `°C = valor/10 − 50` (eco do comando `3xxxx`) |
+| 8        | `alimentacao_pct_aplicado` | R | ×10 → %           | Alimentação do dosador aplicada (eco do comando `4xxxx`); 100 % = a rosca enche por completo |
+| 9        | `ajuste_ferramenta_c` | R    | ×10, viés 50 → °C     | Ajuste EXTRA dos setpoints da ferramenta (zonas 11–18): `°C = valor/10 − 50` (eco do comando `5xxxx`) |
 | 10       | `pressao_cabeca_bar` | R    | ×10 → bar            | Pressão na cabeça/matriz |
 | 12       | `forca_kn`        | R       | ×10 → kN              | Força na cabeça |
 | 14       | `tonelada_atual`  | R       | ×100 → t              | Força convertida em toneladas |
@@ -28,7 +30,7 @@ grandezas decimais usam escala (o MES devolve a unidade dividindo por `nu_diviso
 | 30..47   | `zona1..18_pv_c`  | R       | ×10 → °C              | Temperatura atual de cada zona (alimentação → cabeça) |
 | 50..67   | `zona1..18_sp_c`  | R       | ×10 → °C              | Setpoint de cada zona |
 | 70       | `tempo_s`         | R       | segundos              | Só corre com a máquina ligada |
-| 100      | `comando`         | W       | inteiro               | 1 partida · 2 parar · 3 forçar aviso · 4 forçar parada · 5 zerar tonelada · 6 reset geral. Comandos com argumento embutido: `701..704` degradar motor N · `800` limpar falhas · `901..918` superaquecer zona N · `20000+10·%` rotação · `30000+10·(°C+50)` ajuste de setpoint. O CLP zera o registrador após tratar (handshake) |
+| 100      | `comando`         | W       | inteiro               | 1 partida · 2 parar · 3 forçar aviso · 4 forçar parada · 5 zerar tonelada · 6 reset geral. Comandos com argumento embutido: `701..704` degradar motor N · `800` limpar falhas · `901..918` superaquecer zona N · `20000+10·%` rotação · `30000+10·(°C+50)` ajuste de setpoint · `40000+10·%` alimentação do dosador (20–100) · `50000+10·(°C+50)` ajuste extra da ferramenta. O CLP zera o registrador após tratar (handshake) |
 
 ## Sobre os 2 alarmes físicos
 

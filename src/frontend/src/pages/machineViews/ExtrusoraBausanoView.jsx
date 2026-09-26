@@ -9,6 +9,7 @@ import Gauge from "./bausano/Gauge";
 import Cilindro from "./bausano/Cilindro";
 import Tendencia from "./bausano/Tendencia";
 import Motores from "./bausano/Motores";
+import Producao from "./bausano/Producao";
 import Alarmes from "./bausano/Alarmes";
 import { fmt, fmtDT, fmtDur } from "./bausano/util";
 import "./bausano/hmi.css";
@@ -272,6 +273,8 @@ function AbaTempoReal({ data, machineId, onHistorico }) {
             <Relogio />
           </div>
         </header>
+
+        <Producao machineId={machineId} />
 
         <div className="hmi-gauges">
           <Gauge titulo="Pressão da cabeça" valor={atual?.pressao_bar} unidade="BAR" max={(lim?.pressao_parada ?? 205) + 10}

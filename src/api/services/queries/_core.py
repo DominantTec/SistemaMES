@@ -1233,11 +1233,13 @@ def get_bausano_snapshot(machine_id: int, com_alarmes: bool = True) -> Optional[
     if "rpm_motor1" in ult:
         atual["rpms"] = [round(val(f"rpm_motor{i + 1}"), 1) for i in range(min(num_motores, 4))]
     for chave, tag in (("vazao_kg_h", "vazao_kg_h"), ("potencia_kw", "potencia_kw"),
-                       ("rpm_pct", "rpm_pct_aplicado")):
+                       ("rpm_pct", "rpm_pct_aplicado"), ("alimentacao_pct", "alimentacao_pct_aplicado")):
         if tag in ult:
             atual[chave] = round(val(tag), 1)
     if "ajuste_sp_c" in ult:
         atual["offset_c"] = round(val("ajuste_sp_c") - 50.0, 1)   # registrador com viés de 50 °C
+    if "ajuste_ferramenta_c" in ult:
+        atual["offset_fer_c"] = round(val("ajuste_ferramenta_c") - 50.0, 1)   # ajuste extra da ferramenta (viés 50 °C)
     for chave in ("rpm_dosador", "corrente_dosador"):             # dosador (alimentador) — só se o CLP publicar
         if chave in ult:
             atual[chave] = round(val(chave), 1)
@@ -1369,6 +1371,112 @@ def get_bausano_serie(machine_id: int, minutos: int = 15, pontos: int = 90) -> D
         "minutos": minutos,
         "num_motores": num_motores,
     }
+
+
+def get_bausano_producao(machine_id: int, minutos: int = 60) -> Dict[str, Any]:
+    """Produção da Bausano: vazão agora, kg produzidos na janela e o EFEITO da última alteração.
+
+    A vazão é a estimada pelo modelo (kg/h) e é gravada só quando muda; então a produção é a integral
+    de um sinal em degraus. A "última alteração" é detectada no histórico dos ecos dos ajustes
+    (rotação, temperatura, ferramenta, alimentação): compara a vazão de antes com a de agora.
+    """
+    from api.services.twin import fisica_bausano as fb
+    controles = {"rpm_pct_aplicado": "rpm_pct", "ajuste_sp_c": "offset_c",
+                 "alimentacao_pct_aplicado": "alim_pct", "ajuste_ferramenta_c": "offset_fer_c"}
+    tags = ["vazao_kg_h", "num_motores"] + list(controles)
+    df_regs = run_query_telemetria("""
+        SELECT id_registrador, tx_descricao FROM tb_registrador
+        WHERE id_ihm = :id AND tx_descricao = ANY(:tags)
+    """, {"id": machine_id, "tags": tags})
+    vazio = {"vazao_kg_h": None, "vazao_nominal": None, "pct_nominal": None, "kg_janela": None,
+             "minutos": minutos, "alteracao": None}
+    if df_regs.empty:
+        return vazio
+    labels = dict(zip(df_regs["id_registrador"].astype(int), df_regs["tx_descricao"]))
+
+    agora = pd.Timestamp(datetime.now())
+    ini_hist = agora - pd.Timedelta(hours=8)
+    df = run_query_telemetria("""
+        (SELECT id_registrador, dt_created_at, nu_valor_bruto FROM tb_log_registrador
+          WHERE id_ihm = :id AND id_registrador = ANY(:ids) AND dt_created_at >= :ini)
+        UNION ALL
+        (SELECT DISTINCT ON (id_registrador) id_registrador, dt_created_at, nu_valor_bruto FROM tb_log_registrador
+          WHERE id_ihm = :id AND id_registrador = ANY(:ids) AND dt_created_at < :ini
+          ORDER BY id_registrador, dt_created_at DESC)
+    """, {"id": machine_id, "ids": list(labels.keys()), "ini": ini_hist.to_pydatetime()})
+    if df.empty:
+        return vazio
+    df["tag"] = df["id_registrador"].astype(int).map(labels)
+    df["t"] = pd.to_datetime(df["dt_created_at"])
+    df = df.sort_values("t")
+    series = {tag: g[["t", "nu_valor_bruto"]].dropna().values.tolist() for tag, g in df.groupby("tag")}
+
+    sv = series.get("vazao_kg_h") or []
+    if not sv:
+        return vazio
+    vazao_atual = float(sv[-1][1])
+    n_mot = int(series["num_motores"][-1][1]) if series.get("num_motores") else 4
+    p0 = fb.DEFAULT
+    nominal = p0.kq * p0.rpm_nom * (n_mot or 4)
+
+    def integrar(pts, t0, t1):                   # sinal em degraus: cada valor vale até o próximo
+        total, cur, cur_t = 0.0, None, t0
+        for t, v in pts:
+            if t <= t0:
+                cur = v
+                continue
+            if t >= t1:
+                break
+            if cur is not None:
+                total += cur * (t - cur_t).total_seconds() / 3600.0
+            cur, cur_t = v, t
+        if cur is not None:
+            total += cur * (t1 - cur_t).total_seconds() / 3600.0
+        return total
+
+    kg = integrar(sv, agora - pd.Timedelta(minutes=minutos), agora)
+
+    # última alteração: mudanças de valor nos ecos dos ajustes (ignora a 1ª leitura de cada um)
+    eventos = []
+    for tag in controles:
+        pts = series.get(tag) or []
+        eventos += [pts[i][0] for i in range(1, len(pts)) if abs(pts[i][1] - pts[i - 1][1]) > 1e-6]
+    alteracao = None
+    if eventos:
+        fim_grupo = max(eventos)
+        ini_grupo = min(e for e in eventos if e >= fim_grupo - pd.Timedelta(seconds=15))
+
+        def valor_em(tag, t, antes):             # último valor antes de `t` (ou o valor atual)
+            pts = series.get(tag) or []
+            v = None
+            for tt, vv in pts:
+                if antes and tt >= t:
+                    break
+                v = vv
+            return v
+
+        def ajuste(tag, antes):
+            v = valor_em(tag, ini_grupo, antes)
+            if v is None:
+                return None
+            return round(v - 50.0, 1) if tag in ("ajuste_sp_c", "ajuste_ferramenta_c") else round(v, 1)
+
+        antes = {k: ajuste(t, True) for t, k in controles.items()}
+        depois = {k: ajuste(t, False) for t, k in controles.items()}
+        v_antes = valor_em("vazao_kg_h", ini_grupo, True)
+        ha_s = (agora - fim_grupo).total_seconds()
+        alteracao = {
+            "quando": ini_grupo.isoformat(), "ha_s": round(ha_s),
+            "antes": antes, "depois": depois,
+            "vazao_antes": round(float(v_antes), 1) if v_antes is not None else None,
+            "vazao_depois": round(vazao_atual, 1),
+            "delta_pct": (round((vazao_atual / v_antes - 1.0) * 100.0, 1) if v_antes and v_antes > 1.0 else None),
+            "estabilizando": ha_s < 25,          # a rotação sobe em rampa (~2 RPM/s): dá um tempo até assentar
+        }
+
+    return {"vazao_kg_h": round(vazao_atual, 1), "vazao_nominal": round(nominal, 1),
+            "pct_nominal": round(vazao_atual / nominal * 100.0, 1) if nominal else None,
+            "kg_janela": round(kg, 1), "minutos": minutos, "alteracao": alteracao}
 
 
 # Defaults visuais do painel de config de zona: aviso = SP+12 (mesmo delta que o mock

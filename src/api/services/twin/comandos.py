@@ -30,6 +30,8 @@ ACOES = {
     "reset":            (lambda a: 6, False, None),
     "rpm":              (lambda a: 20000 + round(a * 10), False, (20.0, 150.0)),
     "ajuste_sp":        (lambda a: 30000 + round((a + 50.0) * 10), False, (-30.0, 30.0)),
+    "alimentacao":      (lambda a: 40000 + round(a * 10), False, (20.0, 100.0)),
+    "ajuste_ferramenta": (lambda a: 50000 + round((a + 50.0) * 10), False, (-30.0, 30.0)),
     "aviso":            (lambda a: 3, True, None),
     "parada":           (lambda a: 4, True, None),
     "falha_motor":      (lambda a: 700 + int(a), True, (1, 4)),
@@ -83,10 +85,17 @@ def executar(machine_id: int, acao: str, arg: Optional[float] = None) -> Dict[st
     return {"ok": True, "acao": acao, "arg": arg, "registrador": valor}
 
 
-def aplicar(machine_id: int, rpm_pct: float, offset_c: float) -> Dict[str, Any]:
-    """Aplica a recomendação do twin: rotação e ajuste de setpoint (duas escritas em sequência —
-    o CLP zera `comando` ao tratar; a folga garante que a 2ª não sobrescreva a 1ª)."""
-    a = executar(machine_id, "rpm", rpm_pct)
-    time.sleep(0.9)
-    b = executar(machine_id, "ajuste_sp", offset_c)
-    return {"ok": True, "aplicado": {"rpm_pct": rpm_pct, "offset_c": offset_c}, "registradores": [a["registrador"], b["registrador"]]}
+def aplicar(machine_id: int, rpm_pct: float, offset_c: float, offset_ferramenta_c: float = 0.0,
+            alimentacao_pct: float = 100.0) -> Dict[str, Any]:
+    """Aplica o cenário: rotação, ajuste de setpoint, ajuste extra da ferramenta e alimentação do dosador
+    (quatro escritas em sequência — o CLP zera `comando` ao tratar; a folga garante que uma não
+    sobrescreva a anterior)."""
+    regs = []
+    for i, (acao, arg) in enumerate((("rpm", rpm_pct), ("ajuste_sp", offset_c),
+                                     ("ajuste_ferramenta", offset_ferramenta_c), ("alimentacao", alimentacao_pct))):
+        if i:
+            time.sleep(0.9)
+        regs.append(executar(machine_id, acao, arg)["registrador"])
+    return {"ok": True, "aplicado": {"rpm_pct": rpm_pct, "offset_c": offset_c,
+                                     "offset_ferramenta_c": offset_ferramenta_c, "alimentacao_pct": alimentacao_pct},
+            "registradores": regs}
