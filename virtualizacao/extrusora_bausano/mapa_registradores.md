@@ -43,4 +43,4 @@ subida/descida para montar a lista de eventos.
 
 Cada linha da tabela acima vira uma linha em `tb_registrador` (`id_ihm` = a máquina
 cadastrada em `tb_ihm`, `nu_endereco` = a coluna Endereço, `tx_descricao` = a coluna
-tx_descricao, `nu_divisor` = a escala). Ver `cadastro_mes.sql`.
+tx_descricao, `nu_divisor` = a escala). Ver `cadastro_pg.sql`.

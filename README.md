@@ -75,17 +75,50 @@ Como ainda não existe usuário, a tela de login mostra o formulário de **criar
 Esse cadastro vira `gestor` automaticamente. Depois, crie `supervisor` e `operador` em
 *Configurações → Usuários*.
 
-### 5. Ver dados sem CLP físico (opcional)
+### 5. Máquina virtual, Twin e painel do Coletor (sem CLP físico)
 
-Popule dados de demonstração (fábrica fictícia) com um usuário gestor:
+A Extrusora Bausano roda como **CLP virtual** (servidor Modbus TCP em Python) na sua máquina. O Coletor lê
+esse CLP como leria um físico, o PCP mostra a máquina e o Twin 3D a anima.
+
+**a) Instale o mock e ligue-o** (num terminal separado, deixe aberto):
 
 ```bash
+pip install pymodbus==3.8.3
+python virtualizacao/extrusora_bausano/clp/mock_clp_bausano.py     # Modbus TCP em :5033
+```
+
+Na primeira vez o Windows pode pedir permissão de firewall: permita. Os containers alcançam o mock por
+`host.docker.internal`.
+
+**b) Cadastre a máquina no PCP** (uma vez; é idempotente). Com a stack de pé:
+
+```bash
+docker cp ../virtualizacao/extrusora_bausano/cadastro_pg.sql pcp-v2-pg:/tmp/cadastro.sql
+docker exec pcp-v2-pg psql -U pcp -d pcp -v ON_ERROR_STOP=1 -f /tmp/cadastro.sql
+```
+
+(`-U` e `-d` são `PG_USER` e `PG_NAME` do seu `.env.v2`.) Em até 1 minuto o adaptador copia a máquina para o
+Coletor. Ela aparece no PCP como `Extrusora Bausano` (id 1).
+
+**c) Use:**
+
+| O quê | Onde |
+|---|---|
+| Máquina em tempo real | http://localhost:3010/maquina/1 |
+| **Twin 3D** | http://localhost:3010/twin/1 (ou o botão *Gêmeo digital* na tela da máquina). Use *Partida* para aquecer as 18 zonas (~1 min) |
+| Documentação da API do Coletor | http://localhost:8110/docs |
+| **Painel do Coletor** (sistema "de terceiros", sem PCP nem banco) | abra `coletor/examples/painel_terceiros.html` no navegador com `?key=<COLETOR_READ_KEY>&api=http://localhost:8110&device=ihm-1`, ou abra sem parâmetros e preencha o formulário |
+
+`COLETOR_READ_KEY` é a chave só de leitura do seu `.env.v2`.
+
+**d) Dados de demonstração do ERP** (opcional; itens, BOM, pedidos e OPs de uma fábrica fictícia), com o gestor criado no passo 4:
+
+```bash
+pip install httpx
 python scripts/seed_demo_erp.py --base http://localhost:8021 --user <gestor> --senha '<senha>' --ihm-extrusora 1
 ```
 
-Para ver telemetria, suba um mock de CLP do repositório, por exemplo
-`virtualizacao/extrusora_bausano/clp/mock_clp_bausano.py`, e cadastre a máquina em *Configurações*.
-Os CLPs e mocks no host são alcançados de dentro dos containers por `host.docker.internal`.
+Para cadastrar **outra** máquina, use *Configurações* no PCP (tipo, linha, máquina e registradores).
 
 ### Parar e limpar
 
