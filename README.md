@@ -1,122 +1,160 @@
-# Monitoramento de IHM
+# PCP 2.0 — MES + ERP/PCP com IA
 
-Projeto para realizar o monitoramento dos dados de IHM's em fábricas.
+Sistema de **monitoramento de chão de fábrica (MES)** e **planejamento e controle da produção (ERP/PCP)**.
+Lê CLPs/IHMs por Modbus TCP, calcula produção, turnos e OEE em tempo real e, sobre isso, oferece
+cadastros, estoque, MRP, capacidade finita, ordens de produção, qualidade, manutenção, financeiro e
+agentes de IA. Todo o sistema roda sobre **PostgreSQL + TimescaleDB**.
 
-Para funcionamento do projeto siga as instruções a seguir:
+> O projeto roda **uma instância por cliente** (um banco, um `.env`, um `docker compose up`). Não é SaaS multi-tenant.
 
-# 1. Gere o Ambiente Virtual (Opcional)
+## Componentes
 
-> :warning: O venv não é mais necessário para execução. Utilize o venv apenas para Debug fora dos containers.
+| Pasta | O que é | Tecnologia |
+|---|---|---|
+| `src/api/` | API do MES/ERP: domínios, autenticação, módulos, eventos | FastAPI, SQLAlchemy, Alembic |
+| `src/frontend/` | Interface web, painéis de TV e o **Twin 3D** (`src/twin/`) | React, Vite, three.js / R3F |
+| `src/monitoramento/` | Adaptador do MES: sincroniza cadastro com o Coletor e grava telemetria | Python |
+| `coletor/` | Serviço **independente** de coleta Modbus (REST + WebSocket, MQTT e histórico opcionais) | Python — veja [`coletor/README.md`](coletor/README.md) |
+| `virtualizacao/` | Mocks de CLP e gêmeos digitais das máquinas (prensa, extrusoras, tração e flexão, forno) | Modbus TCP |
+| `docs/` | Design, plano, mapa do legado e status do PCP 2.0 | — |
+| `demo/` | Scripts e roteiro de apresentação | PowerShell |
 
-Instale o virtualenv:
+## Início rápido
 
-```bash
-pip3 install virtualenv
-```
+### Pré-requisitos
 
-Crie um ambiente virtual de python 3.12:
+- [Docker](https://docs.docker.com/get-docker/) com Docker Compose v2
+- Git
+- Opcional, para desenvolver fora dos containers: Python 3.12+ e Node 22+
 
-```bash
-virtualenv .\venv -p python312
-```
-
-Ative o ambiente:
-
-```bash
-venv\Scripts\activate
-```
-
-Atualize a versão do pip:
-
-```bash
-python -m pip install --upgrade pip
-```
-
-Instale os requirements:
+### 1. Clonar
 
 ```bash
-pip install -r requirements.txt
+git clone https://github.com/DominantTec/SistemaMES.git
+cd SistemaMES/src
 ```
 
-# 2. Suba a base de dados
-
-## 2.1 Bridge
-
-Na primeira vez é necessário construir uma bridge do docker, para isso use o comando:
+### 2. Configurar o ambiente
 
 ```bash
-docker network create docker-host-bridge
+cp .env.v2.example .env.v2
 ```
 
-## 2.2 Container
+Edite o `.env.v2` e troque **todos** os valores de exemplo:
 
-No repositório `/src`, faça uma cópia do arquivo `.env.example` e troque o nome da cópia para `.env`.
-Nesse arquivo insira uma senha para seu usuário administrador, lembre-se que a senha tem que seguir os critérios do SQL Server.
-Exemplo de senha `Str0ng!Passw0rd2025`.
+| Variável | Para que serve |
+|---|---|
+| `PG_PASSWORD` | Senha do PostgreSQL |
+| `AUTH_SECRET_KEY` | Chave de assinatura do login (JWT). Gere com `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
+| `COLETOR_ADMIN_KEY` | Chave de administração do Coletor (gere do mesmo jeito) |
+| `COLETOR_READ_KEY` | Chave só de leitura do Coletor, opcional |
+| `MODULES` | Módulos habilitados (o padrão liga todos) |
+| `IHMS` | IDs das máquinas monitoradas. `*` = todas as cadastradas |
+| `TWIN_DEMO_COMANDOS` | Deixe `false` se for ligar CLP físico |
 
-Entre na pasta `/src` e rode o seguinte comando para subir a base de dados com o docker:
+> **Nunca** faça commit do `.env.v2`. O `.gitignore` já o protege; só os arquivos `*.example` vão para o Git.
+
+### 3. Subir a stack
 
 ```bash
-docker compose up --build
+docker compose -p pcp-v2 -f docker-compose.v2.yml --env-file .env.v2 up -d --build
 ```
 
-# 3. Abrir o tunelamento para IHM's
+O schema do banco é criado sozinho: o container `api` roda `alembic upgrade head` antes de iniciar.
+A primeira build demora alguns minutos.
 
-Para abrir o tunelamento para IHM's:
+| Serviço | URL |
+|---|---|
+| Frontend | http://localhost:3010 |
+| API | http://localhost:8021 (documentação interativa em `/docs`) |
+| Coletor | http://localhost:8110/docs |
+| PostgreSQL | `localhost:55710` |
 
-1. Abra o DIAcom.
-2. Faça o login.
-3. Mude para opção `Static`.
-4. Insira o range de IP das máquinas.
-5. Clique no botão `Create Tunel`.
+### 4. Primeiro acesso
 
-Na lista de conexões, verifique se os `Status` estão `Online`.
+Como ainda não existe usuário, a tela de login mostra o formulário de **criar o primeiro gestor**.
+Esse cadastro vira `gestor` automaticamente. Depois, crie `supervisor` e `operador` em
+*Configurações → Usuários*.
 
-# 4. Onboarding de um cliente novo
+### 5. Ver dados sem CLP físico (opcional)
 
-O PCP é pensado pra rodar **uma instância por cliente** (um banco, um `.env`, um
-`docker compose up` — não é SaaS multi-tenant). Cada peça abaixo já existe, feita
-numa fase separada do projeto; isto aqui é só o mapa de onde cada uma se encaixa
-na hora de ligar um cliente novo:
+Popule dados de demonstração (fábrica fictícia) com um usuário gestor:
 
-1. **`.env` próprio** — copie `src/.env.example` pra `src/.env` e preencha:
-   - `DB_PASSWORD`/`TS_DB_PASSWORD` — senhas próprias dessa instalação, nunca
-     reaproveitadas de outro cliente.
-   - `AUTH_SECRET_KEY` — chave própria, gere com
-     `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
-   - `MODULES` — quais módulos esse cliente contratou (`base` é sempre incluído;
-     `op`/`os`/`alertas` são opcionais — ver `api/modules/manifestos.py`).
-   - `IHMS` — os IDs de IHM reais da fábrica desse cliente (ou `*` para todas as
-     cadastradas). Máquina fora do ar não trava as outras.
-   - `COLETOR_ADMIN_KEY` — chave do Coletor, própria por instalação (mesmo comando
-     do `AUTH_SECRET_KEY`). `COLETOR_READ_KEY` (opcional) é a chave só de leitura para
-     entregar a frontends/ERPs de terceiros.
-   - `BRANDING_NOME`/`BRANDING_ICONE` — identidade visual (mesma imagem Docker
-     pra todo cliente; isto só muda o que aparece na tela, não precisa rebuild).
-2. **Subir a stack** — `docker compose up --build` (rede `docker-host-bridge`
-   precisa existir, passo 2.1 acima). O schema é criado sozinho: o container `api`
-   roda `alembic upgrade head` antes de subir (`docker-compose.yml`), então um
-   banco vazio já sai com todas as tabelas — não precisa rodar nada à mão.
-3. **Sem dados de exemplo automáticos** — `init.sql` só cria o banco vazio. Se
-   quiser popular dados de demonstração (linha/IHM/turnos fictícios), use
-   `src/scripts/seed_dev_acm.sql` como referência de como escrever o seed dessa
-   instalação — ele carrega dados de UMA fábrica específica (ACM), não é
-   genérico; rodar sem adaptar não faz sentido pra um cliente de verdade.
-4. **Primeiro acesso** — abra o frontend; como não existe nenhum usuário ainda, a
-   tela de login mostra automaticamente o formulário de criar o primeiro gestor.
-   Esse primeiro cadastro vira `gestor` sozinho; gestores adicionais/outros
-   papéis (`supervisor`/`operador`) se criam depois em Configurações → Usuários.
-5. **Cadastrar as máquinas e seus tipos** — em Configurações → Tipos de Máquina,
-   cadastre os tipos de máquina desse cliente (ex. um tipo por processo
-   diferente); depois vincule cada IHM ao tipo certo no roteiro da peça.
-6. **Coleta (Coletor)** — a coleta Modbus é um serviço independente, `coletor/`
-   (REST + WebSocket, e MQTT/histórico opcionais — ver `coletor/README.md`). O container
-   `monitoramento` é só o *adaptador* do MES: copia o cadastro de máquinas/registradores
-   (Configurações) para o Coletor a cada 60 s, grava a telemetria em `tb_log_registrador`
-   (TimescaleDB) e leva meta/turno do MES ao CLP. Cadastrou uma máquina nova? Em até 1 minuto
-   ela está sendo coletada, sem reiniciar nada. Os CLPs/mocks no host são alcançados por
-   `host.docker.internal` (é o que vai em `tx_ip_address` no cadastro).
-7. **Telemetria histórica (opcional)** — desde 2026-09-24 a telemetria é gravada **só** no
-   TimescaleDB; a tabela `dbo.tb_log_registrador` do SQL Server ficou sem uso (não é apagada).
-   Para trazer histórico antigo de uma instalação que rodava com SQL Server, use
-   `src/scripts/backfill_telemetria_timescale.py`.
+```bash
+python scripts/seed_demo_erp.py --base http://localhost:8021 --user <gestor> --senha '<senha>' --ihm-extrusora 1
+```
+
+Para ver telemetria, suba um mock de CLP do repositório, por exemplo
+`virtualizacao/extrusora_bausano/clp/mock_clp_bausano.py`, e cadastre a máquina em *Configurações*.
+Os CLPs e mocks no host são alcançados de dentro dos containers por `host.docker.internal`.
+
+### Parar e limpar
+
+```bash
+docker compose -p pcp-v2 -f docker-compose.v2.yml down        # para, mantém os dados
+docker compose -p pcp-v2 -f docker-compose.v2.yml down -v     # para e APAGA o banco
+```
+
+## Desenvolvimento
+
+### Banco de desenvolvimento e testes da API
+
+```bash
+# Postgres local em localhost:55700
+docker compose -p pcp-pg-dev -f src/docker-compose.pg-dev.yml up -d
+
+cd src
+pip install -r requirements.txt pytest
+PG_DSN=postgresql+psycopg://pcp:pcp_dev@localhost:55700/pcp alembic -c alembic_pg.ini upgrade head
+python -m pytest api/tests        # roda no banco acima, com transação revertida
+```
+
+No PowerShell, defina a variável antes: `$env:PG_DSN = "postgresql+psycopg://pcp:pcp_dev@localhost:55700/pcp"`.
+
+### Frontend
+
+```bash
+cd src/frontend
+npm install
+npm run dev       # servidor Vite com hot reload
+npm run lint
+npm run build
+```
+
+### Coletor
+
+```bash
+cd coletor
+pip install -r requirements-dev.txt
+python -m pytest
+python -m coletor        # http://localhost:8100/docs
+```
+
+### Convenções do projeto
+
+- **Schema do banco:** é responsabilidade do Alembic (`src/alembic_pg/`). Não altere tabelas à mão; crie uma migration.
+- **Permissões:** módulos e permissões `ver`/`gerenciar` são declarados em `src/api/modules/`. O frontend filtra menu e telas por permissão.
+- **Contratos congelados:** as APIs do Coletor e do Twin têm testes de contrato (`coletor/tests/test_contrato_api.py`, `src/api/tests/test_contratos_congelados.py`). Mudança que quebra esses testes é mudança de contrato.
+- **Branches:** trabalhe em uma branch (`feature/seu-nome`) e abra Pull Request para `main`.
+
+## Agentes de IA (opcional)
+
+Defina `ANTHROPIC_API_KEY` no ambiente da API para habilitar os agentes. Sem a chave, o sistema funciona
+normalmente e a tela de IA avisa; o briefing de dados continua disponível. `IA_PROVEDOR=desligado` desliga
+a IA. O nível de autonomia de cada agente é configurado na tela *IA → Agentes e autonomia*.
+
+## Documentação
+
+- [`docs/PCP2_STATUS.md`](docs/PCP2_STATUS.md) — o que está pronto, como foi verificado e o que falta
+- [`docs/PCP2_PLANO.md`](docs/PCP2_PLANO.md) e [`docs/PCP2_DESIGN.md`](docs/PCP2_DESIGN.md) — plano e desenho
+- [`docs/PCP2_MAPA_CORE.md`](docs/PCP2_MAPA_CORE.md) — mapa do código legado
+- [`coletor/README.md`](coletor/README.md) — o Coletor de dados
+- [`virtualizacao/README.md`](virtualizacao/README.md) — mocks de CLP e gêmeos digitais
+- [`ROADMAP.md`](ROADMAP.md) — direção do produto
+- [`docs/README_LEGADO.md`](docs/README_LEGADO.md) — instalação da stack antiga com SQL Server, mantida por referência
+
+## Limitações conhecidas
+
+- A emissão fiscal usa um emissor **simulado**, sem valor fiscal.
+- A conversa real com a API da Anthropic e o comportamento com CLP físico ainda não foram verificados de ponta a ponta.
+- Existem alertas de dependências desatualizadas no Dependabot do repositório.
