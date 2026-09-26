@@ -107,6 +107,30 @@ def test_rotacao_excessiva_dispara_parada_no_cenario():
     assert any(e["tipo"] == "parada" for e in s["eventos"])
 
 
+def _em_producao():
+    return {"pv": [sp + P.calor_visc for sp in SP], "rpm": [P.rpm_nom] * P.n_motores, "etapa": 3, "parada": False}
+
+
+def test_rotacao_e_temperatura_juntas_nao_param_se_o_regime_e_seguro():
+    """125 % de rotação com +20 °C dá ~196 bar em regime (limite 205): não pode travar no instante zero."""
+    reg = fb.regime(P, SP, rpm_pct=125, offset_c=20)
+    assert reg["pressao"] < P.pressao_parada
+    sim = fb.simular(P, SP, _em_producao(), rpm_pct=125, offset_c=20, horizonte_s=600)
+    assert sim["t_parada_s"] is None
+
+
+def test_parada_so_depois_do_atraso_do_presostato():
+    sim = fb.simular(P, SP, _em_producao(), rpm_pct=150, offset_c=0, horizonte_s=600)
+    assert sim["t_parada_s"] is not None and sim["t_parada_s"] >= P.atraso_parada_s
+    assert "bar" in sim["eventos"][-1]["msg"]
+
+
+def test_rotacao_sobe_em_rampa_e_nao_em_degrau():
+    sim = fb.simular(P, SP, _em_producao(), rpm_pct=110, offset_c=0, horizonte_s=60)
+    rpm_no_inicio = sim["frames"][1]["motores"][0]["rpm"]       # ~2 s depois do pedido
+    assert P.rpm_nom < rpm_no_inicio < P.rpm_nom * 1.10
+
+
 def test_frame_tem_o_formato_que_o_frontend_consome():
     r = fb.regime(P, SP)
     for chave in ("etapa", "produzindo", "aviso", "parada", "nMotores", "nZonas", "pressao", "forca", "ton",

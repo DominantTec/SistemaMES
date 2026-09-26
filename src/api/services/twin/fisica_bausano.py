@@ -51,6 +51,9 @@ class Params:
     # ── critérios de operação segura (usados por otimizar / risco) ─────────────
     frac_pressao_seguro: float = 0.90  # otimizador não passa de 90% da pressão de parada
     delta_offset_max: float = 15.0     # °C — acima disso há risco de degradação do material
+    # ── atuadores (o que separa "regime" de "transitório") ─────────────────────
+    rampa_rpm_por_s: float = 2.0       # RPM/s — rampa de aceleração/desaceleração do inversor
+    atraso_parada_s: float = 3.0       # s — pressão precisa ficar acima do limite por este tempo p/ o CLP travar
 
 
 DEFAULT = Params()
@@ -215,6 +218,7 @@ def simular(p: Params, sp_base: List[float], estado0: Dict[str, Any], *, rpm_pct
         return any(pv - sp > p.aviso_zona_delta for pv, sp in zip(pvs, sps))
 
     aviso_prev = False
+    t_acima = 0.0          # há quanto tempo a pressão está acima do limite (filtro do alarme de parada)
     while idx < len(grade):
         # registra todos os instantes da grade já alcançados
         while idx < len(grade) and grade[idx] <= t + 1e-9:
@@ -242,15 +246,25 @@ def simular(p: Params, sp_base: List[float], estado0: Dict[str, Any], *, rpm_pct
             produzindo = True
         for i in range(p.n_motores):
             alvo = alvo_rpm if (produzindo and i < n_ativos) else 0.0
-            rpms[i] += (alvo - rpms[i]) * min(4.8 * dt, 1.0)
+            if produzindo and not parada:
+                # inversor com rampa: a rotação sobe/desce no máximo `rampa_rpm_por_s` — a temperatura tem
+                # tempo de acompanhar (viscosidade cai) em vez de a pressão disparar num degrau
+                passo_max = p.rampa_rpm_por_s * dt
+                rpms[i] += max(-passo_max, min(passo_max, alvo - rpms[i]))
+            else:
+                rpms[i] += (alvo - rpms[i]) * min(4.8 * dt, 1.0)   # parada/desligada: freia rápido
             if rpms[i] < 0.05:
                 rpms[i] = 0.0
         if produzindo and not parada:
             dt_rel = sum(pvs) / len(pvs) - sum(sp_base) / len(sp_base) - p.calor_visc
-            if pressao(frac_rpm(rpms, p), dt_rel, p) > p.pressao_parada:
+            pr = pressao(frac_rpm(rpms, p), dt_rel, p)
+            t_acima = t_acima + dt if pr > p.pressao_parada else 0.0
+            if t_acima >= p.atraso_parada_s:
                 parada, ligado, produzindo = True, False, False
                 t_parada = t
-                eventos.append({"t": round(t, 1), "tipo": "parada", "msg": "pressão acima do limite — CLP trava a máquina"})
+                eventos.append({"t": round(t, 1), "tipo": "parada",
+                                "msg": f"pressão {pr:.0f} bar acima do limite de {p.pressao_parada:.0f} bar por mais de "
+                                       f"{p.atraso_parada_s:.0f} s — CLP trava a máquina"})
         t += dt
 
     return {"frames": frames, "eventos": eventos, "t_parada_s": t_parada,

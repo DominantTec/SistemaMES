@@ -141,6 +141,7 @@ class Sim:
         self.motor_rpm = [0.0] * NUM_MOTORES
         self.corrente = [0.0] * NUM_MOTORES
         self.dosador_rpm = 0.0
+        self.t_pressao_alta = 0.0   # s reais com a pressão acima do limite de parada
         self.pressao = 0.0
         self.forca = 0.0
         self.tonelada_atual = 0.0
@@ -261,7 +262,12 @@ def _passo(dt_real, dt):
     # ---- acionamento dos motores (física compartilhada com o twin) ----
     alvo_rpm = ROSCA_RPM_SP * sim.rpm_pct / 100.0 if sim.produzindo else 0.0
     for i in range(NUM_MOTORES):
-        sim.motor_rpm[i] = _aproxima(sim.motor_rpm[i], alvo_rpm, 0.4, dt)
+        if sim.produzindo and not sim.parada:
+            # inversor com rampa (mesma do modelo do twin): a temperatura acompanha a rotação
+            passo_max = P.rampa_rpm_por_s * dt_real
+            sim.motor_rpm[i] += max(-passo_max, min(passo_max, alvo_rpm - sim.motor_rpm[i]))
+        else:
+            sim.motor_rpm[i] = _aproxima(sim.motor_rpm[i], alvo_rpm, 0.4, dt)   # desligada/parada: freia rápido
         # degradação gradual do motor (segue o alvo de falha na taxa configurada)
         d = FALHA_TAXA_S * dt_real
         sim.falha[i] += max(-d, min(d, sim.falha_alvo[i] - sim.falha[i]))
@@ -285,7 +291,9 @@ def _passo(dt_real, dt):
     sim.forca = _aproxima(sim.forca, alvo_forca, 0.6, dt)
 
     # ---- alarme de PARADA: pressão crítica trava a máquina até reset manual ----
-    if sim.pressao > PARADA_PRESSAO:
+    # o CLP só trava se a pressão ficar acima do limite por `atraso_parada_s` (filtro do presostato)
+    sim.t_pressao_alta = sim.t_pressao_alta + dt_real if sim.pressao > PARADA_PRESSAO else 0.0
+    if sim.t_pressao_alta >= P.atraso_parada_s:
         sim.parada = True
         sim.ligado = False
         sim.produzindo = False
