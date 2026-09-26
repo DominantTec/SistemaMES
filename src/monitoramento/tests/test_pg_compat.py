@@ -1,6 +1,6 @@
-"""Adaptador em modo Postgres unificado (DB_BACKEND=postgres): o cursor compatível com pyodbc e as
-consultas de cadastro/turno funcionam no PG. Usa o banco de dev `pcp_parity` (semeado por
-`scripts/seed_paridade.py` / `scripts/paridade.sh`); pula se indisponível."""
+"""Adaptador sobre o Postgres unificado: o cursor compatível (marcador `?`) e as consultas de
+cadastro/turno funcionam no PG. Usa o banco de dev `pcp_parity` com máquinas cadastradas;
+pula se o banco estiver indisponível ou vazio."""
 import importlib
 import os
 import sys
@@ -20,7 +20,6 @@ def database(monkeypatch):
         psycopg.connect(DSN, connect_timeout=2).close()
     except Exception:
         pytest.skip("Postgres de dev indisponível")
-    monkeypatch.setenv("DB_BACKEND", "postgres")
     monkeypatch.setenv("PG_DSN", DSN)
     import database as db
     return importlib.reload(db)

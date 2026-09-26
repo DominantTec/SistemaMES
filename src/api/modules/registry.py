@@ -8,7 +8,6 @@ from fastapi import FastAPI
 
 from api.modules.manifesto import Modulo
 from api.services.auth import PERFIS_ORDEM
-from api.services.db import USA_POSTGRES
 from api.services.settings import is_enabled
 
 def _modulos():
@@ -28,8 +27,6 @@ _instalado = False
 
 
 def habilitado(modulo: Modulo) -> bool:
-    if modulo.requer_postgres and not USA_POSTGRES:
-        return False
     return modulo.flag is None or is_enabled(modulo.flag)
 
 

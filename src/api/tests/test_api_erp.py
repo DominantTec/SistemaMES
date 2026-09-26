@@ -11,7 +11,6 @@ from api.services.auth import usuario_atual
 
 @pytest.fixture()
 def cliente(db, monkeypatch):
-    monkeypatch.setattr(registry, "USA_POSTGRES", True)
     monkeypatch.setattr(settings, "enabled_modules", frozenset({"base", "op", "os", "alertas", "cadastros", "estoque", "comercial", "suprimentos"}))
     app = FastAPI()
     registry.instalar(app)

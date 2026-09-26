@@ -43,7 +43,6 @@ services:
     ports: ["${API_HOST_PORT:-8021}:8000"]
     environment:
       TZ: America/Sao_Paulo
-      DB_BACKEND: postgres
       PG_HOST: pg
       PG_PORT: 5432
       PG_NAME: ${PG_NAME}
@@ -71,7 +70,6 @@ services:
     container_name: pcp-v2-monitoramento
     environment:
       TZ: America/Sao_Paulo
-      DB_BACKEND: postgres
       PG_HOST: pg
       PG_PORT: 5432
       PG_NAME: ${PG_NAME}

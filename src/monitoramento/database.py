@@ -1,23 +1,17 @@
-"""Conexões com os bancos do MES: SQL Server (cadastro, turnos) e PostgreSQL/TimescaleDB
-(telemetria: tb_log_registrador).
+"""Conexão com o banco do MES: PostgreSQL + TimescaleDB (cadastro, turnos e telemetria
+`tb_log_registrador`, tudo no mesmo banco — variáveis PG_*).
 
-O schema da telemetria pertence à API (`api/services/db.py::ensure_telemetry_schema`) — aqui
-só se conecta e, quando preciso, espera a tabela existir. Antes o DDL vivia duplicado nos
-dois lados e já tinha divergido.
+O schema pertence à API (Alembic, `alembic_pg/`) — aqui só se conecta e, quando preciso,
+espera a tabela de telemetria existir.
 """
 import os
-import platform
 import time
 from pathlib import Path
 
 import psycopg
-import pyodbc
 from dotenv import load_dotenv
 
 from logger import logger
-
-# PCP 2.0: DB_BACKEND=postgres → cadastro e telemetria no MESMO banco (PostgreSQL+TimescaleDB, PG_*).
-USA_POSTGRES = os.getenv("DB_BACKEND", "mssql").strip().lower() == "postgres"
 
 # .env.local primeiro (overrides para rodar fora do Docker, ex.: Windows), depois o .env
 _local_env = Path(__file__).parent / ".env.local"
@@ -26,18 +20,8 @@ if _local_env.exists():
 load_dotenv(Path(__file__).parent.parent / ".env")
 
 
-def _default_driver() -> str:
-    if platform.system() == "Windows":
-        instalados = pyodbc.drivers()
-        for drv in ("ODBC Driver 18 for SQL Server", "ODBC Driver 17 for SQL Server"):
-            if drv in instalados:
-                return "{%s}" % drv
-        return "{ODBC Driver 17 for SQL Server}"
-    return "{FreeTDS}"
-
-
 class _CursorCompat:
-    """Faz um cursor psycopg falar o dialeto do pyodbc que o adaptador usa: marcador `?` e `execute(sql, *params)`."""
+    """Faz um cursor psycopg aceitar o estilo de chamada que o adaptador usa: marcador `?` e `execute(sql, *params)`."""
 
     def __init__(self, cur):
         self._c = cur
@@ -77,45 +61,20 @@ def _pg_conectar(**extra):
 
 
 def get_connection_db():
-    """Cadastro/turnos: SQL Server, ou o Postgres unificado (DB_BACKEND=postgres). None se não conseguir."""
-    if USA_POSTGRES:
-        try:
-            return _ConexaoCompat(_pg_conectar(connect_timeout=5, options="-c statement_timeout=10000", autocommit=True))
-        except Exception as e:
-            logger.error("Erro ao conectar ao Postgres (cadastro): %s", e)
-            return None
+    """Cadastro/turnos. Timeouts curtos: banco lento não trava o adaptador. None se não conseguir."""
     try:
-        driver = os.getenv("DB_DRIVER") or _default_driver()
-        host = os.getenv("DB_HOST", "localhost")
-        port = os.getenv("DB_PORT", "1433")
-        # FreeTDS aceita PORT= à parte; o Driver 17/18 exige "host,porta" em SERVER
-        server = f"SERVER={host};PORT={port};" if "FreeTDS" in driver else f"SERVER={host},{port};"
-        conn = pyodbc.connect(
-            f"DRIVER={driver};{server}DATABASE={os.getenv('DB_NAME')};"
-            f"UID={os.getenv('DB_USER')};PWD={os.getenv('DB_PASSWORD')};"
-            "TrustServerCertificate=yes;Encrypt=no;")
-        return conn
+        return _ConexaoCompat(_pg_conectar(connect_timeout=5, options="-c statement_timeout=10000", autocommit=True))
     except Exception as e:
-        logger.error("Erro ao conectar ao SQL Server: %s", e)
+        logger.error("Erro ao conectar ao Postgres (cadastro): %s", e)
         return None
 
 
 def get_connection_ts():
-    """PostgreSQL/TimescaleDB (telemetria). Timeouts curtos: banco lento não trava o adaptador."""
-    if USA_POSTGRES:
-        try:
-            return _pg_conectar(connect_timeout=5, options="-c statement_timeout=10000", autocommit=True)
-        except Exception as e:
-            logger.warning("Erro ao conectar à telemetria (Postgres unificado): %s", e)
-            return None
+    """Telemetria (mesmo banco). Timeouts curtos: banco lento não trava o adaptador."""
     try:
-        return psycopg.connect(
-            host=os.getenv("TS_DB_HOST", "localhost"), port=os.getenv("TS_DB_PORT", "5432"),
-            dbname=os.getenv("TS_DB_NAME"), user=os.getenv("TS_DB_USER"),
-            password=os.getenv("TS_DB_PASSWORD"),
-            connect_timeout=5, options="-c statement_timeout=10000", autocommit=True)
+        return _pg_conectar(connect_timeout=5, options="-c statement_timeout=10000", autocommit=True)
     except Exception as e:
-        logger.warning("Erro ao conectar à telemetria (Postgres/TimescaleDB): %s", e)
+        logger.warning("Erro ao conectar à telemetria (Postgres): %s", e)
         return None
 
 
@@ -136,7 +95,7 @@ def esperar_tabela_telemetria(conn_ts, timeout_s: int = 120) -> bool:
 
 class Bancos:
     """Conexões preguiçosas com reconexão. Uma instância por thread/worker: as conexões
-    do pyodbc não são seguras para uso concorrente."""
+    não são seguras para uso concorrente."""
 
     def __init__(self):
         self._db = None
@@ -146,7 +105,7 @@ class Bancos:
         if self._db is None:
             self._db = get_connection_db()
         if self._db is None:
-            raise ConnectionError("SQL Server indisponível")
+            raise ConnectionError("Postgres (cadastro) indisponível")
         return self._db
 
     def ts(self):

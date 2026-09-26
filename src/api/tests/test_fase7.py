@@ -87,7 +87,6 @@ def test_webhook_desiste_apos_o_maximo_de_tentativas_e_valida_url(db):
 # ── HTTP: API pública + administração + relatórios ───────────────────────────
 @pytest.fixture()
 def c(db, monkeypatch):
-    monkeypatch.setattr(registry, "USA_POSTGRES", True)
     monkeypatch.setattr(settings, "enabled_modules", TODOS)
     app = FastAPI()
     registry.instalar(app)

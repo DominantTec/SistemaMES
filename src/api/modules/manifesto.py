@@ -34,7 +34,5 @@ class Modulo:
     # api.services.settings.is_enabled() (env var MODULES) — não introduz um
     # mecanismo de configuração novo, só formaliza o que já existe.
     flag: Optional[str] = None
-    # Domínios do PCP 2.0 (ERP/PCP/IA) vivem no banco unificado: sem `DB_BACKEND=postgres` o módulo nem sobe.
-    requer_postgres: bool = False
     # Permissões com perfil mínimo PRÓPRIO (ex.: {"qualidade:liberar": "gestor"}); as demais seguem ver_minimo/gerenciar_minimo.
     minimos: tuple[tuple[str, str], ...] = ()

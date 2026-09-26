@@ -15,7 +15,6 @@ TODOS = frozenset({"base", "op", "os", "alertas", "cadastros", "estoque", "comer
 
 @pytest.fixture()
 def c(db, monkeypatch):
-    monkeypatch.setattr(registry, "USA_POSTGRES", True)
     monkeypatch.setattr(settings, "enabled_modules", TODOS)
     app = FastAPI()
     registry.instalar(app)

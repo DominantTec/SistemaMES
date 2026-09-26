@@ -2,7 +2,6 @@ pandas
 fastapi
 uvicorn[standard]
 sqlalchemy
-pyodbc
 psycopg[binary]
 alembic
 PyJWT

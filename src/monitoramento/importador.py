@@ -158,7 +158,7 @@ def main() -> None:
 
     conn = get_connection_db()
     if conn is None:
-        sys.exit("sem conexão com o SQL Server")
+        sys.exit("sem conexão com o banco (Postgres)")
     devices, _ = montar_config(conn, parse_ids(args.ihms), args.poll_ms)
     yaml.safe_dump({"version": 1, "devices": devices}, sys.stdout, sort_keys=False, allow_unicode=True)
 

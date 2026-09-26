@@ -5,18 +5,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Dependências do sistema para pyodbc + (opcional) FreeTDS
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    unixodbc \
-    unixodbc-dev \
-    gcc \
-    g++ \
-    freetds-dev \
-    freetds-bin \
-    tdsodbc \
-  && rm -rf /var/lib/apt/lists/*
-
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

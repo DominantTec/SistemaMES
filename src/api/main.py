@@ -10,7 +10,6 @@ from api.routers.health import router as health_router
 from api.modules import registry
 from api.services.queries import recalcular_turno_ordens_ativas, setup_ghost_data
 from api.services.settings import is_enabled
-from api.services.db import ensure_telemetry_schema, USA_POSTGRES
 
 
 class SafeJSONResponse(JSONResponse):
@@ -108,14 +107,9 @@ async def startup():
         setup_ghost_data()
     except Exception:
         pass
-    try:
-        ensure_telemetry_schema()
-    except Exception:
-        pass  # Não bloqueia o boot caso o Postgres/TimescaleDB ainda esteja subindo
     if is_enabled("op"):
         asyncio.create_task(_background_recalc())
-    if USA_POSTGRES:
-        _iniciar_tarefas_pcp2()
+    _iniciar_tarefas_pcp2()
 
 app.add_middleware(
     CORSMiddleware,

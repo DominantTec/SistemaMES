@@ -1,7 +1,6 @@
 """Acesso ao banco unificado (PostgreSQL) para os domínios novos: SQLAlchemy 2.0 ORM.
 
-Reaproveita o engine de `api.services.db` (mesmo pool que o legado usa) quando `DB_BACKEND=postgres`.
-Os domínios novos NÃO funcionam sobre SQL Server — `postgres_ativo()` deixa o registry pular quem depende disso.
+Reaproveita o engine de `api.services.db` (mesmo pool das queries T-SQL traduzidas).
 """
 from __future__ import annotations
 
@@ -27,10 +26,6 @@ CONVENCAO = {
 
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=CONVENCAO)
-
-
-def postgres_ativo() -> bool:
-    return _legado.USA_POSTGRES
 
 
 _fabrica: sessionmaker[Session] | None = None
