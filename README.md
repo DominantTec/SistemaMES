@@ -105,11 +105,17 @@ Coletor. Ela aparece no PCP como `Extrusora Bausano` (id 1).
 | O quê | Onde |
 |---|---|
 | Máquina em tempo real | http://localhost:3010/maquina/1 |
-| **Twin 3D** | http://localhost:3010/twin/1 (ou o botão *Gêmeo digital* na tela da máquina). Use *Partida* para aquecer as 18 zonas (~1 min) |
+| **Twin 3D** | http://localhost:3010/twin/1 (ou o botão *Gêmeo digital* na tela da máquina). A máquina nasce **parada**: veja "Ligar a máquina" abaixo |
 | Documentação da API do Coletor | http://localhost:8110/docs |
 | **Painel do Coletor** (sistema "de terceiros", sem PCP nem banco) | abra `coletor/examples/painel_terceiros.html` no navegador com `?key=<COLETOR_READ_KEY>&api=http://localhost:8110&device=ihm-1`, ou abra sem parâmetros e preencha o formulário |
 
 `COLETOR_READ_KEY` é a chave só de leitura do seu `.env.v2`.
+
+**Ligar a máquina.** O CLP virtual começa parado (o twin mostra tudo frio). No Twin, com um usuário **gestor**,
+abra o menu **Demonstração** (ícone de raio, na barra do topo) e clique em **Dar partida** → *Enviar*. As 18 zonas
+aquecem (~1 min de relógio) e a máquina entra em produção sozinha quando todas chegam ao setpoint. No mesmo menu:
+*Parar a máquina*, *Alarme de aviso*, *Alarme de parada*, *Reset de alarmes*, *Falha gradual em um motor* e
+*Superaquecer uma zona*. O menu só aparece em máquina virtual e para quem tem permissão `twin:gerenciar`.
 
 **d) Dados de demonstração do ERP** (opcional; itens, BOM, pedidos e OPs de uma fábrica fictícia), com o gestor criado no passo 4:
 
