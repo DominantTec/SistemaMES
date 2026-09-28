@@ -1,7 +1,12 @@
 // Wrapper fino sobre fetch — injeta o token de sessão e centraliza o que fazer
 // num 401 (mesmo formato de base URL já usado em ModulesContext/Sidebar).
-const DEFAULT_API = `http://${window.location.hostname}:8000`;
-export const API_BASE = import.meta.env.VITE_API_BASE || DEFAULT_API;
+//
+// Sem VITE_API_BASE (dev padrão), usa caminho relativo: o próprio Vite dev
+// server repassa /api e /ws pra localhost:8000 (ver vite.config.js). Isso
+// evita que o navegador precise falar direto com a porta 8000 — necessário
+// pra acessar de outro aparelho na rede (celular), onde só a porta do Vite
+// costuma estar alcançável (firewall/roteador bloqueiam a porta da API direto).
+export const API_BASE = import.meta.env.VITE_API_BASE || "";
 export const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 const TOKEN_KEY = "pcp_token";

@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import AppLayout from "./layouts/AppLayout";
 import Login from "./pages/Login";
@@ -15,6 +15,8 @@ import OrdensProducao from "./pages/OrdensProducao";
 import Alertas from "./pages/Alertas";
 import Manutencao from "./pages/Manutencao";
 import Usuarios from "./pages/Usuarios";
+import MobileMachineList from "./pages/mobile/MobileMachineList";
+import MobileMachineDetail from "./pages/mobile/MobileMachineDetail";
 
 // Módulos do PCP 2.0 (banco unificado) — carregados sob demanda; só aparecem para quem tem a permissão.
 import { ToastProvider } from "./features/ui";
@@ -40,8 +42,9 @@ const TwinPage = lazy(() => import("./pages/TwinPage"));
 // (usuario_atual)]), não isto.
 function RequireAuth({ children }) {
   const { usuario, loading } = useAuth();
+  const location = useLocation();
   if (loading) return null;
-  if (!usuario) return <Navigate to="/login" replace />;
+  if (!usuario) return <Navigate to="/login" state={{ from: location }} replace />;
   return children;
 }
 
@@ -67,6 +70,17 @@ function AppRoutes() {
 
       {/* Gêmeo digital — tela cheia (sem sidebar), mas exige sessão */}
       <Route path="/twin/:machineId" element={<RequireAuth><Suspense fallback={null}><TwinPage /></Suspense></RequireAuth>} />
+
+      {/* App mobile — tela cheia (sem sidebar), exige sessão. PWA instalável
+          aponta start_url aqui (ver vite.config.js). */}
+      <Route path="/app/*" element={
+        <RequireAuth>
+          <Routes>
+            <Route path="/" element={<MobileMachineList />} />
+            <Route path="/maquina/:machineId" element={<MobileMachineDetail />} />
+          </Routes>
+        </RequireAuth>
+      } />
 
       {/* Rotas normais com sidebar — exigem sessão */}
       <Route path="/*" element={

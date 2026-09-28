@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { API_BASE } from "../services/api";
 import { getBranding } from "../services/branding";
@@ -9,6 +9,8 @@ import "./Login.css";
 export default function Login() {
   const { usuario, login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const destino = location.state?.from?.pathname ?? "/";
   const branding = getBranding();
 
   const [precisaConfiguracao, setPrecisaConfiguracao] = useState(null); // null = carregando
@@ -18,8 +20,8 @@ export default function Login() {
   const [enviando, setEnviando] = useState(false);
 
   useEffect(() => {
-    if (usuario) navigate("/", { replace: true });
-  }, [usuario, navigate]);
+    if (usuario) navigate(destino, { replace: true });
+  }, [usuario, navigate, destino]);
 
   useEffect(() => {
     fetch(`${API_BASE}/api/auth/instalacao`)
@@ -45,7 +47,7 @@ export default function Login() {
         }
       }
       await login(txName, senha);
-      navigate("/", { replace: true });
+      navigate(destino, { replace: true });
     } catch (err) {
       setErro(err.message);
     } finally {
