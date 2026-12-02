@@ -6,6 +6,9 @@ from fastapi import HTTPException
 
 from api.services.auth import usuario_atual
 from api.modules.permissions import exige_permissao
+from api.domains.nucleo.db import SessaoDB
+from api.services import cadastro_maquinas as cadastro
+from api.services.queries._core import _lines_cache
 
 from api.services.queries import (
     get_all_machines, get_machine_config_data, update_machine_config,
@@ -281,3 +284,88 @@ class PecaMetaUpdate(BaseModel):
 def save_peca_meta(peca_id: int, body: PecaMetaUpdate):
     update_peca_meta(peca_id, body.meta)
     return {"ok": True}
+
+# ── Cadastro de linhas, máquinas e registradores Modbus ─────────────────────────
+# Antes só por script SQL; o adaptador repassa ao Coletor em até 60 s (ver services/cadastro_maquinas.py).
+
+class LinhaBody(BaseModel):
+    nome: str
+
+
+class MaquinaBody(BaseModel):
+    nome: str
+    ip: str
+    porta: int = 502
+    id_linha: int
+    tipo: Optional[str] = None
+
+
+class RegistradorBody(BaseModel):
+    id: Optional[int] = None
+    endereco: int
+    nome: str
+    words: int = 1
+    divisor: float = 1.0
+
+
+class RegistradoresBody(BaseModel):
+    registradores: List[RegistradorBody]
+
+
+def _erro_cadastro(e: Exception):
+    if isinstance(e, LookupError):
+        raise HTTPException(status_code=404, detail=str(e))
+    raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/cadastro/linhas")
+def cadastro_linhas(db=SessaoDB):
+    return cadastro.listar_linhas(db)
+
+
+@router.post("/cadastro/linhas", status_code=201, dependencies=[Depends(exige_permissao("config:gerenciar"))])
+def cadastro_criar_linha(body: LinhaBody, db=SessaoDB):
+    try:
+        id_linha = cadastro.criar_linha(db, body.nome)
+    except ValueError as e:
+        _erro_cadastro(e)
+    _lines_cache["df"] = None   # a lista de linhas do resto do sistema tem cache de alguns segundos
+    return {"id": id_linha}
+
+
+@router.get("/cadastro/maquinas")
+def cadastro_maquinas(db=SessaoDB):
+    return cadastro.listar_maquinas(db)
+
+
+@router.post("/cadastro/maquinas", status_code=201, dependencies=[Depends(exige_permissao("config:gerenciar"))])
+def cadastro_criar_maquina(body: MaquinaBody, db=SessaoDB):
+    try:
+        return {"id": cadastro.criar_maquina(db, body.model_dump())}
+    except (ValueError, LookupError) as e:
+        _erro_cadastro(e)
+
+
+@router.put("/cadastro/maquinas/{id_ihm}", dependencies=[Depends(exige_permissao("config:gerenciar"))])
+def cadastro_atualizar_maquina(id_ihm: int, body: MaquinaBody, db=SessaoDB):
+    try:
+        cadastro.atualizar_maquina(db, id_ihm, body.model_dump())
+    except (ValueError, LookupError) as e:
+        _erro_cadastro(e)
+    return {"ok": True}
+
+
+@router.get("/cadastro/maquinas/{id_ihm}/registradores")
+def cadastro_registradores(id_ihm: int, db=SessaoDB):
+    try:
+        return cadastro.listar_registradores(db, id_ihm)
+    except LookupError as e:
+        _erro_cadastro(e)
+
+
+@router.put("/cadastro/maquinas/{id_ihm}/registradores", dependencies=[Depends(exige_permissao("config:gerenciar"))])
+def cadastro_salvar_registradores(id_ihm: int, body: RegistradoresBody, db=SessaoDB):
+    try:
+        return cadastro.salvar_registradores(db, id_ihm, [r.model_dump() for r in body.registradores])
+    except (ValueError, LookupError) as e:
+        _erro_cadastro(e)

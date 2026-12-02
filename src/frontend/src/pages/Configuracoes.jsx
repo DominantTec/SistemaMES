@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { apiFetch } from "../services/api";
+import CadastroMaquinas from "./CadastroMaquinas";
 import "./Configuracoes.css";
 
 const DIAS_SEMANA = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
@@ -910,7 +911,7 @@ export default function Configuracoes() {
       <div className="cfg-topbar">
         <div>
           <h1 className="cfg-page-title">Configurações</h1>
-          <p className="cfg-page-sub">Gerencie turnos, peças e roteiros por linha de produção.</p>
+          <p className="cfg-page-sub">Gerencie turnos, peças, roteiros, máquinas e registradores.</p>
         </div>
       </div>
 
@@ -939,6 +940,12 @@ export default function Configuracoes() {
         >
           Tipos de Máquina
         </button>
+        <button
+          className={`cfg-tab${tab === "maquinas" ? " cfg-tab--active" : ""}`}
+          onClick={() => setTab("maquinas")}
+        >
+          Máquinas e Registradores
+        </button>
       </div>
 
       <div className="cfg-card">
@@ -946,6 +953,7 @@ export default function Configuracoes() {
         {tab === "turnos"   && <GestaoTurnos />}
         {tab === "pecas"    && <GestaoPecas />}
         {tab === "tipos"    && <GestaoTiposMaquina />}
+        {tab === "maquinas" && <CadastroMaquinas />}
       </div>
     </div>
   );

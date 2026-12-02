@@ -4,6 +4,8 @@ Sem framework de auth (nem Pydantic model pra usuário) de propósito: o resto d
 projeto acessa linhas de banco como pandas Series (df.iloc[0]["campo"]), não como
 classes tipadas — seguir o mesmo idioma aqui evita introduzir um padrão novo.
 """
+import hashlib
+import hmac
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -13,6 +15,7 @@ import pandas as pd
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from api.services import credencial_desenvolvedor
 from api.services.db import run_query, run_query_update, run_query_insert
 
 SECRET_KEY = os.getenv("AUTH_SECRET_KEY")
@@ -25,6 +28,51 @@ PERFIS_ORDEM = {"operador": 0, "supervisor": 1, "gestor": 2}
 PERFIS_VALIDOS = frozenset(PERFIS_ORDEM)
 
 _bearer = HTTPBearer(auto_error=False)
+
+# ── Acesso desenvolvedor ──────────────────────────────────────────────────────
+# Login fixo da equipe de desenvolvimento, igual em todos os clientes (mesmo molde do
+# projeto da máquina de tração). A senha não fica no banco nem no código: só o hash
+# PBKDF2 em credencial_desenvolvedor.py (gerado por scripts/definir_senha_desenvolvedor.py).
+# No banco existe uma linha em tb_users só para as FKs de auditoria; ela não aparece na
+# lista de usuários, não conta para o "primeiro acesso" e não tem senha utilizável.
+DESENVOLVEDOR_LOGIN = "desenvolvedor"
+_SEM_SENHA = "!desenvolvedor-senha-so-pelo-hash"   # não é um hash bcrypt: verificar_senha sempre falha
+
+
+def eh_login_desenvolvedor(tx_name) -> bool:
+    return str(tx_name or "").strip().lower() == DESENVOLVEDOR_LOGIN
+
+
+def desenvolvedor_ativo() -> bool:
+    return bool(credencial_desenvolvedor.SENHA_HASH)
+
+
+def conferir_senha_desenvolvedor(senha: str) -> bool:
+    if not desenvolvedor_ativo():
+        return False
+    try:
+        _alg, it, salt, esperado = credencial_desenvolvedor.SENHA_HASH.split("$")
+        dk = hashlib.pbkdf2_hmac("sha256", senha.encode("utf-8"), bytes.fromhex(salt), int(it))
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(dk.hex(), esperado)
+
+
+def garantir_usuario_desenvolvedor():
+    """Cria (ou reativa como gestor) a linha do desenvolvedor em tb_users e a devolve."""
+    row = buscar_usuario_por_nome(DESENVOLVEDOR_LOGIN)
+    if row is None:
+        run_query_insert("""
+            INSERT INTO dbo.tb_users (tx_name, tx_password, tx_role)
+            OUTPUT INSERTED.id_users
+            VALUES (:name, :pwd, 'gestor')
+        """, {"name": DESENVOLVEDOR_LOGIN, "pwd": _SEM_SENHA})
+    elif row["tx_role"] != "gestor" or not bool(row["bl_ativo"]) or row["tx_password"] != _SEM_SENHA:
+        run_query_update("""
+            UPDATE dbo.tb_users SET tx_role = 'gestor', bl_ativo = 1, tx_password = :pwd
+            WHERE id_users = :id
+        """, {"pwd": _SEM_SENHA, "id": int(row["id_users"])})
+    return buscar_usuario_por_nome(DESENVOLVEDOR_LOGIN)
 
 
 def hash_senha(senha: str) -> str:
@@ -69,6 +117,8 @@ def _payload_para_usuario(payload: dict):
     row = _carregar_usuario(int(payload["sub"]))
     if row is None or not bool(row["bl_ativo"]):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Usuário inválido ou desativado.")
+    if eh_login_desenvolvedor(row["tx_name"]) and not desenvolvedor_ativo():
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Acesso desenvolvedor desativado.")
 
     alterada_em = row["dt_senha_alterada_em"]
     if not pd.isna(alterada_em) and payload.get("senha_alterada_em") != alterada_em.isoformat():
@@ -91,7 +141,7 @@ def usuario_atual(credentials: HTTPAuthorizationCredentials = Depends(_bearer)):
 # transversal, não uma "query" de domínio de produção) ─────────────────────────
 
 def contar_usuarios() -> int:
-    df = run_query("SELECT COUNT(*) AS n FROM dbo.tb_users")
+    df = run_query("SELECT COUNT(*) AS n FROM dbo.tb_users WHERE tx_name <> :dev", {"dev": DESENVOLVEDOR_LOGIN})
     return int(df.iloc[0]["n"])
 
 
@@ -114,8 +164,8 @@ def criar_usuario(tx_name: str, senha: str, tx_role: str) -> int:
 def listar_usuarios() -> list:
     df = run_query("""
         SELECT id_users, tx_name, tx_role, bl_ativo, dt_created_at
-        FROM dbo.tb_users ORDER BY tx_name
-    """)
+        FROM dbo.tb_users WHERE tx_name <> :dev ORDER BY tx_name
+    """, {"dev": DESENVOLVEDOR_LOGIN})
     return df.to_dict(orient="records")
 
 

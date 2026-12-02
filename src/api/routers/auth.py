@@ -8,6 +8,9 @@ from api.services.auth import (
     contar_usuarios,
     criar_token,
     criar_usuario,
+    conferir_senha_desenvolvedor,
+    eh_login_desenvolvedor,
+    garantir_usuario_desenvolvedor,
     listar_usuarios,
     usuario_atual,
     verificar_senha,
@@ -42,7 +45,13 @@ def _usuario_publico(row) -> dict:
         # Fase 5 (frontend "menu por permissão") vai consumir isto — expor já
         # não custa nada, são os mesmos endpoints de sempre.
         "permissoes": sorted(registry.permissoes_do_papel(row["tx_role"])),
+        "desenvolvedor": eh_login_desenvolvedor(row["tx_name"]),
     }
+
+
+def _recusar_nome_reservado(tx_name: str) -> None:
+    if eh_login_desenvolvedor(tx_name):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Esse nome de usuário é reservado. Escolha outro.")
 
 
 @router.get("/instalacao")
@@ -64,6 +73,7 @@ def registrar(body: RegistrarBody):
 
     if body.tx_role not in PERFIS_VALIDOS:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Perfil inválido. Use um de: {sorted(PERFIS_VALIDOS)}")
+    _recusar_nome_reservado(body.tx_name)
     if buscar_usuario_por_nome(body.tx_name) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Já existe um usuário com esse nome.")
 
@@ -77,6 +87,7 @@ def registrar_usuario(body: RegistrarBody, _gestor=Depends(exige_permissao("usua
     só existe pro bootstrap do primeiro usuário)."""
     if body.tx_role not in PERFIS_VALIDOS:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Perfil inválido. Use um de: {sorted(PERFIS_VALIDOS)}")
+    _recusar_nome_reservado(body.tx_name)
     if buscar_usuario_por_nome(body.tx_name) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Já existe um usuário com esse nome.")
 
@@ -86,9 +97,15 @@ def registrar_usuario(body: RegistrarBody, _gestor=Depends(exige_permissao("usua
 
 @router.post("/login")
 def login(body: LoginBody):
-    row = buscar_usuario_por_nome(body.tx_name)
-    if row is None or not bool(row["bl_ativo"]) or not verificar_senha(body.senha, row["tx_password"]):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Usuário ou senha inválidos.")
+    if eh_login_desenvolvedor(body.tx_name):
+        # Confere só contra o hash do código; a linha do banco existe só para auditoria.
+        if not conferir_senha_desenvolvedor(body.senha):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Usuário ou senha inválidos.")
+        row = garantir_usuario_desenvolvedor()
+    else:
+        row = buscar_usuario_por_nome(body.tx_name)
+        if row is None or not bool(row["bl_ativo"]) or not verificar_senha(body.senha, row["tx_password"]):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Usuário ou senha inválidos.")
 
     token = criar_token(int(row["id_users"]), row["tx_name"], row["tx_role"], row["dt_senha_alterada_em"])
     return {"token": token, "usuario": _usuario_publico(row)}
@@ -101,6 +118,9 @@ def me(usuario=Depends(usuario_atual)):
 
 @router.post("/trocar-senha")
 def trocar_senha(body: TrocarSenhaBody, usuario=Depends(usuario_atual)):
+    if eh_login_desenvolvedor(usuario["tx_name"]):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                             "A senha do desenvolvedor só muda pelo script scripts/definir_senha_desenvolvedor.py.")
     completo = buscar_usuario_por_nome(usuario["tx_name"])
     if not verificar_senha(body.senha_atual, completo["tx_password"]):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Senha atual incorreta.")
