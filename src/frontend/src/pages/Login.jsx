@@ -35,7 +35,9 @@ export default function Login() {
     setErro("");
     setEnviando(true);
     try {
-      if (precisaConfiguracao) {
+      // O login fixo "desenvolvedor" entra direto, mesmo antes de existir o primeiro gestor.
+      const ehDesenvolvedor = txName.trim().toLowerCase() === "desenvolvedor";
+      if (precisaConfiguracao && !ehDesenvolvedor) {
         const res = await fetch(`${API_BASE}/api/auth/registrar`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
